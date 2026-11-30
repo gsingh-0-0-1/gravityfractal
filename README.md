@@ -1,0 +1,83 @@
+Was watching 2Swap's various YouTube videos on pendulum fractals and chaos. I thought about making a similar set of images/fractals but for gravitational systems. Back in the day I would've done this by hand, but I guess human coders are obsolete; Grok whipped this up like nothing. The rest of this README is AI-generated. (wow, what a sentence!)
+
+# Gravity Fractal
+
+A live map of gravitational universes. The [3-body plane](index.html) varies two initial values of a planar triple. The [N-body cloud](nbody.html) varies two numbers that build a three-dimensional cloud.
+
+Every pixel is its own Newtonian 3-body problem. All of them start with three equal masses, evenly spaced on a line. Two of the initial values are the axes of the image — a speed, a heading, G, or the softening — and the other six are one number for every system. The whole ensemble is integrated in lockstep; the picture is the snapshot of every system at the current time.
+
+## Initial data
+
+Bodies 1, 2, and 3 sit at `x = −L, 0, +L` with equal mass `m`. Body 1 is the left mass, body 2 the middle, body 3 the right.
+
+```
+v_k = |v_k| (cos α_k, sin α_k)
+```
+
+Each speed `|v_k|`, each heading `α_k`, `G`, and the Plummer softening `ε` can be a fixed number or one axis of the plane. The page always has one horizontal quantity and one vertical quantity. The default pair is body 2’s heading across and body 3’s heading up, both over a full turn, with body 1 at rest and bodies 2 and 3 at speed 0.7.
+
+## Color
+
+The default color is the distance of that system's **center of mass** from the origin.
+
+Isolated gravity is an internal force, so the barycenter does not accelerate. It coasts with the initial net momentum. `G` and `ε` do not appear:
+
+```
+|v_cm| = |v₁ + v₂ + v₃| / 3
+|R_cm|(t) = |v_cm| t
+```
+
+In the default family that reduces to `(2V / 3) |cos((θ₂ − θ₃) / 2)|`, which is why the CM picture is a family of diagonals. A fractal in the internal motion shows up in the other colors.
+
+Switch the **Color by** control to see the chaotic structure:
+
+- **RMS distance from origin** — CM drift plus how far the bodies have flown
+- **Farthest body from origin** — escape distance
+- **Spread about CM** — size of the system in its rest frame
+- **Escape basin (from origin)** — which body is farthest from the origin. The left, middle, and right bodies take three samples of the selected colormap, drawn darker when that body is nearer
+- **Escape basin (from CM)** — which body is farthest from that system's center of mass, colored the same way
+- **Body 1 / 2 / 3 polar θ** — direction of that mass from the origin, `atan2(y, x)`, painted from −180° to 180°. Body 1 is the left mass, body 2 the middle, body 3 the right. These are position angles. They share a name with the velocity angles on the axes and are a different quantity. A body on the origin has no angle and is left dark.
+- **Body 1 / 2 / 3 polar θ about CM** — the same direction measured from that system's center of mass, `atan2(y − y_cm, x − x_cm)`, painted from −180° to 180°. A body on the center of mass has no angle and is left dark.
+
+## N-body cloud
+
+[nbody.html](nbody.html) places N masses in a ball and integrates them in 3D. The seed is one integer for the whole image. Each system restarts from that seed, so two pixels with the same parameters are the same cloud, and an axis changes only that number. Any two of the other seven numbers are the axes: body count, mass mean, mass standard deviation, cloud radius, speed mean, speed standard deviation, and spin about z. A negative mass or speed is drawn again.
+
+A body of mass m has radius (3m / 4πρ)<sup>1/3</sup> with the fixed density ρ = 40, so a unit mass is about 0.18 across. Bodies whose surfaces touch merge. The survivor is the lowest index in the group, sits at the group's center of mass, and keeps the group's mass and momentum.
+
+Color uses the same colormaps as the 3-body page:
+
+- **Spread from center of mass** — mass-weighted RMS distance from the barycenter, on a log scale
+- **Entropy of the mass distribution** — Shannon entropy of a histogram of the body masses. Bin k is [k, k+1), and each body with positive mass is one sample. H = −Σ (cₖ/n) ln(cₖ/n) over occupied bins. Masses in one integer interval score 0. An even split across B bins scores ln B. The scale is linear.
+
+On a machine with float render targets the grid runs on the GPU. Body state is one texture, n wide and n times the body-slot count tall, so the side stops at the GPU texture edge: 16 slots reach 1,024 on a 16,384 edge, and 64 slots reach 256. The body count stops at 2,048, and that many slots reach a side of 8. The Bodies slider starts at 4–48; a higher maximum is accepted up to 2,048 and then clamped. The default cloud stays 16 bodies and the default side stays 128. A larger count costs more. The force grows with the square of the count, and each merge pass with the cube, because every body fragment repeats the pair loop. The dynamic step can repeat that work. Without float render targets the worker pool caps the side at 64 and still uses the same body cap. `?x=mass_mu&y=spin` restores a pair. Dynamic timestep computation is on by default: the time-step slider stays the longest step, and the step shortens while a pair is close. `?adaptive=0` turns it off.
+
+## Run
+
+Any static file server works. From this directory:
+
+```bash
+python3 -m http.server 8765
+```
+
+Then open [http://localhost:8765](http://localhost:8765) for the 3-body plane, or [http://localhost:8765/nbody.html](http://localhost:8765/nbody.html) for the N-body cloud.
+
+Physics checks (no browser):
+
+```bash
+npm test
+```
+
+## Controls
+
+| input | action |
+| --- | --- |
+| click the plane | inspect that system's orbit |
+| space | run / pause |
+| R | reset the ensemble |
+| Resolution | grid side length, from 8 to 4,096 on the GPU (about 1.5 GB of texture state at the top); without float render targets the cap stays 2,048. The figure beside the box is its square, the number of systems |
+| Initial data | body speeds, headings, G, and softening. The menu on each row chooses Fixed, Horizontal, or Vertical. Exactly one row is each axis. A fixed row's slider is its value; an axis row's minimum and maximum are the range painted across the image. Headings are edited in degrees. `?x=v2&y=G` restores a pair |
+| Follow CM | camera rides with the selected system's barycenter |
+| Dynamic timestep computation | shorten the step while a pair is close, so a very small softening does not blow up. The time-step slider stays the longest step. `?adaptive=1` turns it on |
+
+The integrator is leapfrog (kick–drift–kick) with Plummer-softened inverse-square gravity in the plane. With dynamic timestep computation on, each system shortens its step during a close passage, and the time-step slider stays the longest step. On a machine with float render targets the grid runs on the GPU, one pixel per system. Otherwise it falls back to several web workers, one band of rows each, with a cap of 2,048, so a large resolution does not freeze the page.

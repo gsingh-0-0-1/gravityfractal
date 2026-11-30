@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gravity Fractal — N-body cloud</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <nav class="sim-nav" aria-label="Simulations">
+            <a href="index.html">3-body</a>
+            <a href="nbody.html" aria-current="page">N-body</a>
+          </nav>
+          <h1>Gravity Fractal</h1>
+          <p class="lede">
+            A cloud of masses in three dimensions. Pick any two of the cloud’s
+            numbers — count, mass, radius, speed, or spin — as the axes. Every
+            pixel is one universe. Bodies that touch merge.
+          </p>
+        </div>
+        <div class="transport">
+          <button id="play" type="button" aria-pressed="true">Pause</button>
+          <button id="reset" type="button">Reset</button>
+          <button id="export" type="button" class="ghost">Export PNG</button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <section class="plane" aria-label="Initial-data plane">
+          <div class="plane-frame">
+            <div class="y-label"><span id="y-label">ω</span></div>
+            <div class="y-ticks" id="y-ticks">
+              <span>1</span><span>0.5</span><span>0</span><span>−0.5</span><span>−1</span>
+            </div>
+            <div class="canvas-stack" id="plane">
+              <canvas id="fractal" width="128" height="128"></canvas>
+              <canvas id="overlay" title="Scroll to zoom. Drag to pan. Double-click to fit."></canvas>
+            </div>
+            <div class="x-label"><span id="x-label">r</span></div>
+            <div class="ticks" id="x-ticks">
+              <span>0.25</span><span>0.81</span><span>1.38</span><span>1.94</span><span>2.5</span>
+            </div>
+            <div class="bar-wrap">
+              <canvas id="colorbar" width="512" height="12"></canvas>
+              <div class="bar-meta">
+                <span id="bar-min">0</span>
+                <span id="bar-label">Spread from center of mass</span>
+                <span id="bar-max">0</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="side">
+          <section class="panel preview-panel">
+            <div class="panel-head">
+              <h2>Selected system</h2>
+              <label class="check">
+                <input id="follow" type="checkbox" />
+                Follow CM
+              </label>
+            </div>
+            <canvas id="preview" title="Drag to rotate. Scroll to zoom."></canvas>
+            <dl class="stats">
+              <div>
+                <dt>Time</dt>
+                <dd id="time">0.00</dd>
+              </div>
+              <div>
+                <dt>Systems</dt>
+                <dd id="systems">0</dd>
+              </div>
+              <div class="wide">
+                <dt>Hover</dt>
+                <dd id="hover">—</dd>
+              </div>
+              <div class="wide">
+                <dt>Selected</dt>
+                <dd id="selected">None — click the plane</dd>
+              </div>
+              <div class="wide">
+                <dt>Energy</dt>
+                <dd id="energy">—</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="panel">
+            <h2>Initial data</h2>
+            <label class="field">
+              <span>Resolution</span>
+              <div class="resolution-row">
+                <input
+                  id="resolution"
+                  type="text"
+                  inputmode="numeric"
+                  value="128"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="Resolution"
+                  title="Side length from 8 up to the largest value that fits in one GPU texture. Body state is stored n by n times the body slots, so more slots mean a smaller side. Without float render targets the cap stays 64."
+                />
+                <span id="resolution-count" class="resolution-count">128² = 16,384 systems</span>
+              </div>
+            </label>
+            <label class="field">
+              <span>Seed <em id="seed-val">1</em></span>
+              <input id="seed" class="seed" type="number" min="0" step="1" value="1" />
+            </label>
+
+            <div class="field" data-param="N">
+              <div class="param-head">
+                <label for="N">Bodies <em id="N-val">16</em></label>
+                <select id="N-axis" aria-label="Bodies axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="N-min" class="bound" type="text" inputmode="decimal" value="4" autocomplete="off" spellcheck="false" aria-label="Bodies minimum" />
+                <input id="N" type="range" min="4" max="48" step="1" value="16" />
+                <input id="N-max" class="bound" type="text" inputmode="decimal" value="48" autocomplete="off" spellcheck="false" aria-label="Bodies maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="mass_mu">
+              <div class="param-head">
+                <label for="mass_mu">Mass mean <em id="mass_mu-val">1.00</em></label>
+                <select id="mass_mu-axis" aria-label="Mass mean axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="mass_mu-min" class="bound" type="text" inputmode="decimal" value="0.2" autocomplete="off" spellcheck="false" aria-label="Mass mean minimum" />
+                <input id="mass_mu" type="range" min="0.2" max="3" step="0.01" value="1" />
+                <input id="mass_mu-max" class="bound" type="text" inputmode="decimal" value="3" autocomplete="off" spellcheck="false" aria-label="Mass mean maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="mass_sigma">
+              <div class="param-head">
+                <label for="mass_sigma">Mass std <em id="mass_sigma-val">0.25</em></label>
+                <select id="mass_sigma-axis" aria-label="Mass standard deviation axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="mass_sigma-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Mass standard deviation minimum" />
+                <input id="mass_sigma" type="range" min="0" max="1" step="0.01" value="0.25" />
+                <input id="mass_sigma-max" class="bound" type="text" inputmode="decimal" value="1" autocomplete="off" spellcheck="false" aria-label="Mass standard deviation maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="r">
+              <div class="param-head">
+                <label for="r">Cloud radius <em id="r-val">horizontal</em></label>
+                <select id="r-axis" aria-label="Cloud radius axis">
+                  <option value="fixed">Fixed</option>
+                  <option value="x" selected>Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="r-min" class="bound" type="text" inputmode="decimal" value="0.25" autocomplete="off" spellcheck="false" aria-label="Cloud radius minimum" />
+                <input id="r" type="range" min="0.25" max="2.5" step="0.01" value="1" disabled />
+                <input id="r-max" class="bound" type="text" inputmode="decimal" value="2.5" autocomplete="off" spellcheck="false" aria-label="Cloud radius maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="vel_mag_mu">
+              <div class="param-head">
+                <label for="vel_mag_mu">Speed mean <em id="vel_mag_mu-val">0.30</em></label>
+                <select id="vel_mag_mu-axis" aria-label="Speed mean axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="vel_mag_mu-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Speed mean minimum" />
+                <input id="vel_mag_mu" type="range" min="0" max="1.5" step="0.01" value="0.3" />
+                <input id="vel_mag_mu-max" class="bound" type="text" inputmode="decimal" value="1.5" autocomplete="off" spellcheck="false" aria-label="Speed mean maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="vel_mag_sigma">
+              <div class="param-head">
+                <label for="vel_mag_sigma">Speed std <em id="vel_mag_sigma-val">0.10</em></label>
+                <select id="vel_mag_sigma-axis" aria-label="Speed standard deviation axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="vel_mag_sigma-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Speed standard deviation minimum" />
+                <input id="vel_mag_sigma" type="range" min="0" max="0.6" step="0.01" value="0.1" />
+                <input id="vel_mag_sigma-max" class="bound" type="text" inputmode="decimal" value="0.6" autocomplete="off" spellcheck="false" aria-label="Speed standard deviation maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="spin">
+              <div class="param-head">
+                <label for="spin">Spin <em id="spin-val">vertical</em></label>
+                <select id="spin-axis" aria-label="Spin axis">
+                  <option value="fixed">Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y" selected>Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="spin-min" class="bound" type="text" inputmode="decimal" value="-1" autocomplete="off" spellcheck="false" aria-label="Spin minimum" />
+                <input id="spin" type="range" min="-1" max="1" step="0.01" value="0" disabled />
+                <input id="spin-max" class="bound" type="text" inputmode="decimal" value="1" autocomplete="off" spellcheck="false" aria-label="Spin maximum" />
+              </div>
+            </div>
+
+            <label class="field">
+              <span>Softening ε <em id="softening-val">0.050</em></span>
+              <input id="softening" type="range" min="0.005" max="0.2" step="0.005" value="0.05" />
+            </label>
+            <label class="field">
+              <span>Time step <em id="dt-val">0.008</em></span>
+              <input id="dt" type="range" min="0.001" max="0.03" step="0.001" value="0.008" />
+            </label>
+            <label class="check adaptive-opt" title="The slider remains the longest step, and the step shortens while a pair is close so a very small softening does not blow up.">
+              <input id="adaptive" type="checkbox" checked />
+              Dynamic timestep computation
+            </label>
+            <label class="field">
+              <span>Steps / frame <em id="steps-val">2</em></span>
+              <input id="steps" type="range" min="1" max="8" step="1" value="2" />
+            </label>
+            <label class="field">
+              <span>Color by</span>
+              <select id="metric"></select>
+            </label>
+            <label class="field">
+              <span>Colormap</span>
+              <select id="colormap"></select>
+            </label>
+            <p class="hint">
+              Every system restarts from the same seed, so the cloud changes
+              only with the parameters.
+              Each body is drawn inside a ball of radius <strong>r</strong>.
+              Its mass is a normal draw about <strong>μₘ</strong> with width
+              <strong>σₘ</strong>, and its speed is the same kind of draw.
+              A negative draw is replaced. <strong>Spin</strong> adds
+              ω (−y, x, 0) to every velocity, a rigid twist about z.
+              A body of mass m has radius (3m / 4πρ)<sup>1/3</sup> with
+              ρ = 40. Touching bodies merge, keeping mass and momentum.
+              <strong>Spread</strong> is the mass-weighted RMS distance from
+              the barycenter. <strong>Entropy</strong> is the Shannon entropy
+              of a histogram of the masses. Bin k is [k, k+1), and each body
+              is one sample. Masses in one integer interval score 0; an even
+              split across B bins scores ln B.
+            </p>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="js/nbody-app.js"></script>
+  </body>
+</html>

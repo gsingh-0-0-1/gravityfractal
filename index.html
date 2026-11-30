@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gravity Fractal — 3-body initial-data plane</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <nav class="sim-nav" aria-label="Simulations">
+            <a href="index.html" aria-current="page">3-body</a>
+            <a href="nbody.html">N-body</a>
+          </nav>
+          <h1>Gravity Fractal</h1>
+          <p class="lede">
+            Three equal masses on a line. Pick any two initial values — a speed,
+            a heading, G, or the softening — as the axes of the image. Every
+            pixel is one universe, all integrated at once.
+          </p>
+        </div>
+        <div class="transport">
+          <button id="play" type="button" aria-pressed="true">Pause</button>
+          <button id="reset" type="button">Reset</button>
+          <button id="export" type="button" class="ghost">Export PNG</button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <section class="plane" aria-label="Initial-data plane">
+          <div class="plane-frame">
+            <div class="y-label"><span id="y-label">θ₃</span></div>
+            <div class="y-ticks" id="y-ticks">
+              <span>2π</span><span>3π/2</span><span>π</span><span>π/2</span><span>0</span>
+            </div>
+            <div class="canvas-stack" id="plane">
+              <canvas id="fractal" width="256" height="256"></canvas>
+              <canvas id="overlay" title="Scroll to zoom. Drag to pan. Double-click to fit."></canvas>
+            </div>
+            <div class="x-label"><span id="x-label">θ₂</span></div>
+            <div class="ticks" id="x-ticks">
+              <span>0</span><span>π/2</span><span>π</span><span>3π/2</span><span>2π</span>
+            </div>
+            <div class="bar-wrap">
+              <canvas id="colorbar" width="512" height="12"></canvas>
+              <div class="bar-meta">
+                <span id="bar-min">0</span>
+                <span id="bar-label">Center of mass |R|</span>
+                <span id="bar-max">0</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="side">
+          <section class="panel preview-panel">
+            <div class="panel-head">
+              <h2>Selected system</h2>
+              <label class="check">
+                <input id="follow" type="checkbox" />
+                Follow CM
+              </label>
+            </div>
+            <canvas id="preview" title="Drag to rotate. Scroll to zoom."></canvas>
+            <dl class="stats">
+              <div>
+                <dt>Time</dt>
+                <dd id="time">0.00</dd>
+              </div>
+              <div>
+                <dt>Systems</dt>
+                <dd id="systems">0</dd>
+              </div>
+              <div class="wide">
+                <dt>Hover</dt>
+                <dd id="hover">—</dd>
+              </div>
+              <div class="wide">
+                <dt>Selected</dt>
+                <dd id="selected">None — click the plane</dd>
+              </div>
+              <div class="wide">
+                <dt>Energy</dt>
+                <dd id="energy">—</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="panel">
+            <h2>Initial data</h2>
+            <label class="field">
+              <span>Resolution</span>
+              <div class="resolution-row">
+                <input
+                  id="resolution"
+                  type="text"
+                  inputmode="numeric"
+                  value="256"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="Resolution"
+                  title="Side length from 8 to 4,096 on the GPU, about 1.5 GB of texture state at the top. Without float render targets the cap stays 2,048. The square is how many systems run."
+                />
+                <span id="resolution-count">256² = 65,536 systems</span>
+              </div>
+            </label>
+            <div class="field" data-param="v1">
+              <div class="param-head">
+                <label for="v1">Body 1 speed <em id="v1-val">0.00</em></label>
+                <select id="v1-axis" aria-label="Body 1 speed axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="v1-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Body 1 speed minimum" />
+                <input id="v1" type="range" min="0" max="2" step="0.01" value="0" />
+                <input id="v1-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 1 speed maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="v2">
+              <div class="param-head">
+                <label for="v2">Body 2 speed <em id="v2-val">0.70</em></label>
+                <select id="v2-axis" aria-label="Body 2 speed axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="v2-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Body 2 speed minimum" />
+                <input id="v2" type="range" min="0" max="2" step="0.01" value="0.7" />
+                <input id="v2-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 2 speed maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="v3">
+              <div class="param-head">
+                <label for="v3">Body 3 speed <em id="v3-val">0.70</em></label>
+                <select id="v3-axis" aria-label="Body 3 speed axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="v3-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Body 3 speed minimum" />
+                <input id="v3" type="range" min="0" max="2" step="0.01" value="0.7" />
+                <input id="v3-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 3 speed maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="a1">
+              <div class="param-head">
+                <label for="a1">Body 1 heading <em id="a1-val">0.0°</em></label>
+                <select id="a1-axis" aria-label="Body 1 heading axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="a1-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Body 1 heading minimum" />
+                <input id="a1" type="range" min="0" max="360" step="1" value="0" />
+                <input id="a1-max" class="bound" type="text" inputmode="decimal" value="360" autocomplete="off" spellcheck="false" aria-label="Body 1 heading maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="a2">
+              <div class="param-head">
+                <label for="a2">Body 2 heading <em id="a2-val">horizontal</em></label>
+                <select id="a2-axis" aria-label="Body 2 heading axis">
+                  <option value="fixed">Fixed</option>
+                  <option value="x" selected>Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="a2-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Body 2 heading minimum" />
+                <input id="a2" type="range" min="0" max="360" step="1" value="0" disabled />
+                <input id="a2-max" class="bound" type="text" inputmode="decimal" value="360" autocomplete="off" spellcheck="false" aria-label="Body 2 heading maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="a3">
+              <div class="param-head">
+                <label for="a3">Body 3 heading <em id="a3-val">vertical</em></label>
+                <select id="a3-axis" aria-label="Body 3 heading axis">
+                  <option value="fixed">Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y" selected>Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="a3-min" class="bound" type="text" inputmode="decimal" value="0" autocomplete="off" spellcheck="false" aria-label="Body 3 heading minimum" />
+                <input id="a3" type="range" min="0" max="360" step="1" value="0" disabled />
+                <input id="a3-max" class="bound" type="text" inputmode="decimal" value="360" autocomplete="off" spellcheck="false" aria-label="Body 3 heading maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="G">
+              <div class="param-head">
+                <label for="G">G <em id="G-val">1.00</em></label>
+                <select id="G-axis" aria-label="G axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="G-min" class="bound" type="text" inputmode="decimal" value="0.1" autocomplete="off" spellcheck="false" aria-label="G minimum" />
+                <input id="G" type="range" min="0.1" max="4" step="0.01" value="1" />
+                <input id="G-max" class="bound" type="text" inputmode="decimal" value="4" autocomplete="off" spellcheck="false" aria-label="G maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="softening">
+              <div class="param-head">
+                <label for="softening">Softening ε <em id="softening-val">0.050</em></label>
+                <select id="softening-axis" aria-label="Softening axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="softening-min" class="bound" type="text" inputmode="decimal" value="0.005" autocomplete="off" spellcheck="false" aria-label="Softening minimum" />
+                <input id="softening" type="range" min="0.005" max="0.2" step="0.005" value="0.05" />
+                <input id="softening-max" class="bound" type="text" inputmode="decimal" value="0.2" autocomplete="off" spellcheck="false" aria-label="Softening maximum" />
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <h2>Integrator &amp; color</h2>
+            <label class="field">
+              <span>Time step <em id="dt-val">0.008</em></span>
+              <input id="dt" type="range" min="0.001" max="0.03" step="0.001" value="0.008" />
+            </label>
+            <label class="check adaptive-opt" title="The slider remains the longest step, and the step shortens while a pair is close so a very small softening does not blow up.">
+              <input id="adaptive" type="checkbox" />
+              Dynamic timestep computation
+            </label>
+            <label class="field">
+              <span>Steps / frame <em id="steps-val">2</em></span>
+              <input id="steps" type="range" min="1" max="8" step="1" value="2" />
+            </label>
+            <label class="field">
+              <span>Color by</span>
+              <select id="metric"></select>
+            </label>
+            <label class="field">
+              <span>Colormap</span>
+              <select id="colormap"></select>
+            </label>
+            <p class="hint">
+              Isolated gravity cannot move the barycenter except through the
+              initial net momentum, so <strong>center-of-mass |R|</strong> follows
+              |v₁ + v₂ + v₃| / 3 and is unchanged by G and ε.
+              <strong>Body polar θ</strong> is the direction of that mass from
+              the origin, atan2(y, x), colored from −180° to 180°. A heading on
+              an axis is that body's initial velocity direction. A body sitting
+              on the origin has no polar angle and stays dark.
+              <strong>Body polar θ about CM</strong> is that same direction
+              measured from the system's center of mass. A body sitting on the
+              center of mass has no angle and stays dark.
+            </p>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
