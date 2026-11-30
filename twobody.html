@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en" data-sim="twobody">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gravity Fractal — 2-body initial-data plane</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <nav class="sim-nav" aria-label="Simulations">
+            <a href="twobody.html" aria-current="page">2-body</a>
+            <a href="index.html">3-body</a>
+            <a href="nbody.html">N-body</a>
+          </nav>
+          <h1>Gravity Fractal</h1>
+          <p class="lede">
+            Two equal masses. Pick any two initial values — a position, a speed,
+            a heading, G, or the softening — as the axes of the image. Every
+            pixel is one universe, all integrated at once.
+          </p>
+        </div>
+        <div class="transport">
+          <button id="play" type="button" aria-pressed="true">Pause</button>
+          <button id="reset" type="button">Reset</button>
+          <button id="export" type="button" class="ghost">Export PNG</button>
+        </div>
+      </header>
+
+      <main class="stage">
+        <section class="plane" aria-label="Initial-data plane">
+          <div class="plane-frame">
+            <div class="y-label"><span id="y-label">θ₂</span></div>
+            <div class="y-ticks" id="y-ticks">
+              <span>2π</span><span>3π/2</span><span>π</span><span>π/2</span><span>0</span>
+            </div>
+            <div class="canvas-stack" id="plane">
+              <canvas id="fractal" width="256" height="256"></canvas>
+              <canvas id="overlay" title="Scroll to zoom. Drag to pan. Double-click to fit."></canvas>
+            </div>
+            <div class="x-label"><span id="x-label">θ₁</span></div>
+            <div class="ticks" id="x-ticks">
+              <span>0</span><span>π/2</span><span>π</span><span>3π/2</span><span>2π</span>
+            </div>
+            <div class="bar-wrap">
+              <canvas id="colorbar" width="512" height="12"></canvas>
+              <div class="bar-meta">
+                <span id="bar-min">0</span>
+                <span id="bar-label">Center of mass |R|</span>
+                <span id="bar-max">0</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="side">
+          <section class="panel preview-panel">
+            <div class="panel-head">
+              <h2>Selected system</h2>
+              <label class="check">
+                <input id="follow" type="checkbox" />
+                Follow CM
+              </label>
+            </div>
+            <canvas id="preview" title="Drag to rotate. Scroll to zoom."></canvas>
+            <dl class="stats">
+              <div>
+                <dt>Time</dt>
+                <dd id="time">0.00</dd>
+              </div>
+              <div>
+                <dt>Systems</dt>
+                <dd id="systems">0</dd>
+              </div>
+              <div class="wide">
+                <dt>Hover</dt>
+                <dd id="hover">—</dd>
+              </div>
+              <div class="wide">
+                <dt>Selected</dt>
+                <dd id="selected">None — click the plane</dd>
+              </div>
+              <div class="wide">
+                <dt>Energy</dt>
+                <dd id="energy">—</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="panel">
+            <h2>Initial data</h2>
+            <label class="field">
+              <span>Resolution</span>
+              <div class="resolution-row">
+                <input
+                  id="resolution"
+                  type="text"
+                  inputmode="numeric"
+                  value="256"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="Resolution"
+                  title="Side length from 8 up to the GPU texture edge, at most 16,384. A size the GPU cannot allocate steps down. About 1.7 GB of texture state at 4,096 and about 7 GB at 8,192. Without float render targets the cap stays 2,048."
+                />
+                <span id="resolution-count">256² = 65,536 systems</span>
+              </div>
+            </label>
+            <div id="param-fields"></div>
+          </section>
+
+          <section class="panel">
+            <h2>Integrator &amp; color</h2>
+            <label class="field">
+              <span>Time step <em id="dt-val">0.008</em></span>
+              <input id="dt" type="range" min="0.001" max="0.03" step="0.001" value="0.008" />
+            </label>
+            <label class="check adaptive-opt" title="The slider remains the longest step, and the step shortens while a pair is close so a very small softening does not blow up.">
+              <input id="adaptive" type="checkbox" />
+              Dynamic timestep computation
+            </label>
+            <label class="field">
+              <span>Steps / frame <em id="steps-val">2</em></span>
+              <input id="steps" type="range" min="1" max="8" step="1" value="2" />
+            </label>
+            <label class="field">
+              <span>Color by</span>
+              <select id="metric"></select>
+            </label>
+            <label class="field">
+              <span>Colormap</span>
+              <select id="colormap"></select>
+            </label>
+            <p class="hint">
+              Each body's x and y are initial data. The default places are
+              (−1, 0) and (1, 0), and both speeds are 0.7.
+              Isolated gravity cannot move the barycenter except through the
+              initial net momentum, so <strong>center-of-mass |R|</strong> follows
+              |v₁ + v₂| / 2 and is unchanged by G and ε.
+              <strong>Body polar θ</strong> is the direction of that mass from
+              the origin, atan2(y, x), colored from −180° to 180°. A heading on
+              an axis is that body's initial velocity direction. A body sitting
+              on the origin has no polar angle and stays dark.
+              <strong>Body polar θ about CM</strong> is that same direction
+              measured from the system's center of mass. A body sitting on the
+              center of mass has no angle and stays dark.
+            </p>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

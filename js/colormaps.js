@@ -155,8 +155,9 @@ export function sample(name, t) {
   return [lut[o], lut[o + 1], lut[o + 2]];
 }
 
-export function sampleBasin(which, t, name = "copper") {
-  const anchor = BASIN_ANCHORS[which] ?? BASIN_ANCHORS[0];
+export function sampleBasin(which, t, name = "copper", anchors = BASIN_ANCHORS) {
+  const list = anchors && anchors.length ? anchors : BASIN_ANCHORS;
+  const anchor = list[which] ?? list[0];
   const c = sample(name, anchor);
   const s = 0.18 + 0.82 * Math.max(0, Math.min(1, t));
   return [(c[0] * s) | 0, (c[1] * s) | 0, (c[2] * s) | 0];
@@ -167,7 +168,7 @@ export function sampleBasin(which, t, name = "copper") {
  * For kind === "basin" or "basinCm", `basin` is a Uint8Array of {0,1,2}.
  */
 export function paintMetric(imageData, metric, { min, max }, opts) {
-  const { kind = "cm", colormap = "copper", scale = "linear", basin = null } = opts;
+  const { kind = "cm", colormap = "copper", scale = "linear", basin = null, anchors = null } = opts;
   const data = imageData.data;
   const n = metric.length;
   const lo = min;
@@ -196,7 +197,7 @@ export function paintMetric(imageData, metric, { min, max }, opts) {
     const t = Math.max(0, Math.min(1, toT(raw)));
     let r, g, b;
     if (kind === "basin" || kind === "basinCm") {
-      [r, g, b] = sampleBasin(basin ? basin[i] : 0, t, colormap);
+      [r, g, b] = sampleBasin(basin ? basin[i] : 0, t, colormap, anchors || BASIN_ANCHORS);
     } else {
       [r, g, b] = sample(colormap, t);
     }
@@ -223,13 +224,15 @@ export function paintBar(ctx, width, height, colormap) {
   ctx.putImageData(img, 0, 0);
 }
 
-/** Three solid swatches, one unshaded anchor color per body. */
-export function paintBasinBar(ctx, width, height, colormap) {
+/** Solid swatches, one unshaded anchor color per body. Defaults to the three-body anchors. */
+export function paintBasinBar(ctx, width, height, colormap, anchors = BASIN_ANCHORS) {
   const img = ctx.createImageData(width, height);
   const data = img.data;
-  const colors = BASIN_ANCHORS.map((t) => sample(colormap, t));
+  const list = anchors && anchors.length ? anchors : BASIN_ANCHORS;
+  const colors = list.map((t) => sample(colormap, t));
+  const n = list.length;
   for (let x = 0; x < width; x++) {
-    const which = Math.min(2, Math.floor((x / Math.max(width, 1)) * 3));
+    const which = Math.min(n - 1, Math.floor((x / Math.max(width, 1)) * n));
     const [r, g, b] = colors[which];
     for (let y = 0; y < height; y++) {
       const o = (y * width + x) * 4;

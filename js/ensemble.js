@@ -1,11 +1,12 @@
 /**
- * Batched planar 3-body ensemble.
+ * Batched planar ensemble for the 2-body and 3-body pages.
  *
- * Each system is three equal masses. Fourteen numbers describe the initial
- * data: x and y for each body, a speed and a heading for each body, plus G
+ * Each system is two or three equal masses. The 3-body page uses fourteen
+ * numbers: x and y for each body, a speed and a heading for each body, plus G
  * and the Plummer softening. Two of them are the axes of the fractal; the
  * other twelve are one number for every system. The default places are
- * (−1, 0), (0, 0), and (1, 0).
+ * (−1, 0), (0, 0), and (1, 0). The 2-body page drops the middle mass and
+ * uses the same layout, with both speeds at 0.7. Absent `bodies` means 3.
  *
  * Integration is leapfrog (kick–drift–kick) with Plummer softening so
  * close encounters stay finite. All systems share one clock.
@@ -19,43 +20,31 @@ export const MIN_N = 8;
 export const MAX_N = 2048;
 
 /**
- * Body positions, speeds, headings, G, and softening.
- * Indices match the GPU uniforms. Positions are appended so G stays 6
- * and softening stays 7.
+ * Speeds, headings, G, softening, then each body's x and y.
+ * Both pages use this order. For three bodies G stays at index 6 and
+ * softening at 7. For two bodies the same rule puts G at 4 and softening at 5.
  */
-export const PARAM_IDS = [
-  "v1",
-  "v2",
-  "v3",
-  "a1",
-  "a2",
-  "a3",
-  "G",
-  "softening",
-  "x1",
-  "y1",
-  "x2",
-  "y2",
-  "x3",
-  "y3",
-];
+function paramIdsFor(count) {
+  const ids = [];
+  for (let b = 1; b <= count; b++) ids.push(`v${b}`);
+  for (let b = 1; b <= count; b++) ids.push(`a${b}`);
+  ids.push("G", "softening");
+  for (let b = 1; b <= count; b++) ids.push(`x${b}`, `y${b}`);
+  return ids;
+}
 
-export const PARAM_INDEX = {
-  v1: 0,
-  v2: 1,
-  v3: 2,
-  a1: 3,
-  a2: 4,
-  a3: 5,
-  G: 6,
-  softening: 7,
-  x1: 8,
-  y1: 9,
-  x2: 10,
-  y2: 11,
-  x3: 12,
-  y3: 13,
-};
+function indexMap(ids) {
+  const index = {};
+  for (let i = 0; i < ids.length; i++) index[ids[i]] = i;
+  return index;
+}
+
+export const PARAM_IDS = paramIdsFor(3);
+export const PARAM_INDEX = indexMap(PARAM_IDS);
+
+/** Ten numbers for the 2-body page. Not the 3-body uniform indices. */
+export const PAIR_PARAM_IDS = paramIdsFor(2);
+export const PAIR_PARAM_INDEX = indexMap(PAIR_PARAM_IDS);
 
 /**
  * Polar angle of a position about the origin, atan2(y, x), in (−π, π].
@@ -67,42 +56,38 @@ export function polarAngle(x, y) {
   return Math.atan2(y, x);
 }
 
+/** Equal masses on a line. Three bodies rest the left one. Two bodies move both. */
+function planarFixed(count) {
+  const fixed = {};
+  for (let b = 1; b <= count; b++) fixed[`v${b}`] = count === 3 && b === 1 ? 0 : 0.7;
+  for (let b = 1; b <= count; b++) fixed[`a${b}`] = 0;
+  fixed.G = 1;
+  fixed.softening = 0.05;
+  for (let b = 1; b <= count; b++) {
+    fixed[`x${b}`] = b === 1 ? -1 : b === count ? 1 : 0;
+    fixed[`y${b}`] = 0;
+  }
+  return fixed;
+}
+
+function planarRange(ids) {
+  const range = {};
+  for (const id of ids) {
+    if (id.startsWith("v")) range[id] = { min: 0, max: 2 };
+    else if (id.startsWith("a")) range[id] = { min: 0, max: TWO_PI };
+    else if (id === "G") range[id] = { min: 0.1, max: 4 };
+    else if (id === "softening") range[id] = { min: 0.005, max: 0.2 };
+    else range[id] = { min: -2, max: 2 };
+  }
+  return range;
+}
+
 function defaultFixed() {
-  return {
-    v1: 0,
-    v2: 0.7,
-    v3: 0.7,
-    a1: 0,
-    a2: 0,
-    a3: 0,
-    G: 1,
-    softening: 0.05,
-    x1: -1,
-    y1: 0,
-    x2: 0,
-    y2: 0,
-    x3: 1,
-    y3: 0,
-  };
+  return planarFixed(3);
 }
 
 function defaultRange() {
-  return {
-    v1: { min: 0, max: 2 },
-    v2: { min: 0, max: 2 },
-    v3: { min: 0, max: 2 },
-    a1: { min: 0, max: TWO_PI },
-    a2: { min: 0, max: TWO_PI },
-    a3: { min: 0, max: TWO_PI },
-    G: { min: 0.1, max: 4 },
-    softening: { min: 0.005, max: 0.2 },
-    x1: { min: -2, max: 2 },
-    y1: { min: -2, max: 2 },
-    x2: { min: -2, max: 2 },
-    y2: { min: -2, max: 2 },
-    x3: { min: -2, max: 2 },
-    y3: { min: -2, max: 2 },
-  };
+  return planarRange(PARAM_IDS);
 }
 
 export function defaultParams() {
@@ -120,6 +105,31 @@ export function defaultParams() {
   };
 }
 
+function pairFixed() {
+  return planarFixed(2);
+}
+
+function pairRange() {
+  return planarRange(PAIR_PARAM_IDS);
+}
+
+/** Initial data for the 2-body page. Both masses move, at the ends of the line. */
+export function pairParams() {
+  return {
+    n: 256,
+    G: 1,
+    mass: 1,
+    spacing: 1,
+    speed: 0.7,
+    softening: 0.05,
+    axisX: "a1",
+    axisY: "a2",
+    fixed: pairFixed(),
+    range: pairRange(),
+    bodies: 2,
+  };
+}
+
 function finite(value, fallback) {
   const n = +value;
   return Number.isFinite(n) ? n : fallback;
@@ -129,33 +139,42 @@ function hasOwn(obj, key) {
   return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function knownParam(id) {
-  return PARAM_IDS.indexOf(id) !== -1;
+function isPairRequest(base, incoming) {
+  const src = incoming || {};
+  if (src.bodies === 2) return true;
+  return !!(base && base.bodies === 2 && src.bodies == null);
+}
+
+function applyScalar(fixed, src) {
+  if (src.G != null && !hasOwn(src.fixed, "G")) fixed.G = finite(src.G, fixed.G);
+  if (src.softening != null && !hasOwn(src.fixed, "softening")) {
+    fixed.softening = finite(src.softening, fixed.softening);
+  }
 }
 
 /**
- * Merge an incoming parameter object onto a previous one.
- * `{ speed }` with no per-body speeds still means v2 = v3 = speed and v1 = 0.
- * An explicit fixed.v2 or fixed.v3 is left alone. Top-level G and softening
- * fill fixed.G and fixed.softening when those keys are absent.
- * `{ spacing }` fills a missing fixed.x1 with −spacing and a missing fixed.x3
- * with +spacing. An explicit x wins. y and body 2's x are left alone.
+ * One merge for both pages. `{ speed }` and `{ spacing }` differ:
+ * three bodies rest body 1 and move the outer x's; two bodies set both
+ * speeds and both x's. An explicit fixed value wins either way.
+ * A `bodies: 2` request takes the pair rules and does not add a third body.
  * n is not clamped here; Ensemble.setParams applies the CPU cap.
  */
-export function normalizeParams(base, incoming) {
-  const prev = base || defaultParams();
+function normalizePlanar(spec, base, incoming) {
   const src = incoming || {};
-  const fixed = { ...defaultFixed(), ...(prev.fixed || {}) };
+  const prev = spec.previous(base);
+  const ids = spec.ids;
+  const fallbackFixed = spec.fixed();
+  const fixed = { ...fallbackFixed, ...(prev && prev.fixed ? prev.fixed : {}) };
   if (src.fixed) {
-    for (const id of PARAM_IDS) {
+    for (const id of ids) {
       if (hasOwn(src.fixed, id)) fixed[id] = finite(src.fixed[id], fixed[id]);
     }
   }
 
-  const prevRange = prev.range || defaultRange();
-  const fallbackRange = defaultRange();
+  const fallbackRange = spec.range();
+  const prevRange = (prev && prev.range) || fallbackRange;
   const range = {};
-  for (const id of PARAM_IDS) {
+  for (const id of ids) {
     const prevR = prevRange[id] || fallbackRange[id];
     const incomingR = src.range && src.range[id];
     let min = prevR.min;
@@ -171,32 +190,18 @@ export function normalizeParams(base, incoming) {
     range[id] = { min, max };
   }
 
-  if (src.speed != null) {
-    const speed = finite(src.speed, fixed.v2);
-    const named = hasOwn(src.fixed, "v1") || hasOwn(src.fixed, "v2") || hasOwn(src.fixed, "v3");
-    if (!hasOwn(src.fixed, "v2")) fixed.v2 = speed;
-    if (!hasOwn(src.fixed, "v3")) fixed.v3 = speed;
-    if (!named) fixed.v1 = 0;
-  }
-  if (src.G != null && !hasOwn(src.fixed, "G")) fixed.G = finite(src.G, fixed.G);
-  if (src.softening != null && !hasOwn(src.fixed, "softening")) {
-    fixed.softening = finite(src.softening, fixed.softening);
-  }
-  if (src.spacing != null) {
-    const spacing = finite(src.spacing, 1);
-    if (!hasOwn(src.fixed, "x1")) fixed.x1 = -spacing;
-    if (!hasOwn(src.fixed, "x3")) fixed.x3 = spacing;
-  }
+  spec.applyLegacy(fixed, src);
 
-  let axisX = knownParam(src.axisX) ? src.axisX : knownParam(prev.axisX) ? prev.axisX : "a2";
-  let axisY = knownParam(src.axisY) ? src.axisY : knownParam(prev.axisY) ? prev.axisY : "a3";
-  if (axisX === axisY) axisY = PARAM_IDS.find((id) => id !== axisX);
+  const known = (id) => ids.indexOf(id) !== -1;
+  let axisX = known(src.axisX) ? src.axisX : prev && known(prev.axisX) ? prev.axisX : spec.axisX;
+  let axisY = known(src.axisY) ? src.axisY : prev && known(prev.axisY) ? prev.axisY : spec.axisY;
+  if (axisX === axisY) axisY = ids.find((id) => id !== axisX);
 
   const next = {
-    n: (src.n != null ? src.n : prev.n) | 0,
-    mass: finite(src.mass != null ? src.mass : prev.mass, 1),
-    spacing: finite(src.spacing != null ? src.spacing : prev.spacing, 1),
-    speed: src.speed != null ? finite(src.speed, fixed.v2) : finite(prev.speed, fixed.v2),
+    n: (src.n != null ? src.n : prev ? prev.n : spec.n) | 0,
+    mass: finite(src.mass != null ? src.mass : prev ? prev.mass : 1, 1),
+    spacing: finite(src.spacing != null ? src.spacing : prev ? prev.spacing : 1, 1),
+    speed: src.speed != null ? finite(src.speed, fixed.v2) : finite(prev ? prev.speed : fixed.v2, fixed.v2),
     G: fixed.G,
     softening: fixed.softening,
     axisX,
@@ -204,9 +209,69 @@ export function normalizeParams(base, incoming) {
     fixed,
     range,
   };
-  if (src.j0 != null || prev.j0 != null) next.j0 = src.j0 != null ? src.j0 : prev.j0;
-  if (src.j1 != null || prev.j1 != null) next.j1 = src.j1 != null ? src.j1 : prev.j1;
+  if (spec.bodies != null) next.bodies = spec.bodies;
+  if (src.j0 != null || (prev && prev.j0 != null)) next.j0 = src.j0 != null ? src.j0 : prev.j0;
+  if (src.j1 != null || (prev && prev.j1 != null)) next.j1 = src.j1 != null ? src.j1 : prev.j1;
   return next;
+}
+
+const TRIO = {
+  ids: PARAM_IDS,
+  fixed: defaultFixed,
+  range: defaultRange,
+  axisX: "a2",
+  axisY: "a3",
+  n: 256,
+  bodies: null,
+  previous(base) {
+    return base || defaultParams();
+  },
+  applyLegacy(fixed, src) {
+    if (src.speed != null) {
+      const speed = finite(src.speed, fixed.v2);
+      const named = hasOwn(src.fixed, "v1") || hasOwn(src.fixed, "v2") || hasOwn(src.fixed, "v3");
+      if (!hasOwn(src.fixed, "v2")) fixed.v2 = speed;
+      if (!hasOwn(src.fixed, "v3")) fixed.v3 = speed;
+      if (!named) fixed.v1 = 0;
+    }
+    applyScalar(fixed, src);
+    if (src.spacing != null) {
+      const spacing = finite(src.spacing, 1);
+      if (!hasOwn(src.fixed, "x1")) fixed.x1 = -spacing;
+      if (!hasOwn(src.fixed, "x3")) fixed.x3 = spacing;
+    }
+  },
+};
+
+const PAIR = {
+  ids: PAIR_PARAM_IDS,
+  fixed: pairFixed,
+  range: pairRange,
+  axisX: "a1",
+  axisY: "a2",
+  n: 256,
+  bodies: 2,
+  previous(base) {
+    return base && base.bodies === 2 ? base : null;
+  },
+  applyLegacy(fixed, src) {
+    if (src.speed != null) {
+      const speed = finite(src.speed, fixed.v2);
+      if (!hasOwn(src.fixed, "v1")) fixed.v1 = speed;
+      if (!hasOwn(src.fixed, "v2")) fixed.v2 = speed;
+    }
+    applyScalar(fixed, src);
+    if (src.spacing != null) {
+      const spacing = finite(src.spacing, 1);
+      if (!hasOwn(src.fixed, "x1")) fixed.x1 = -spacing;
+      if (!hasOwn(src.fixed, "x2")) fixed.x2 = spacing;
+    }
+  },
+};
+
+export function normalizeParams(base, incoming) {
+  if (isPairRequest(base, incoming)) return normalizePlanar(PAIR, base, incoming);
+  return normalizePlanar(TRIO, base, incoming);
 }
 
 /**
@@ -247,6 +312,113 @@ export function cmDistance(params, i, j, time) {
   );
 }
 
+/** |v₁ + v₂| / 2. Headings are radians. */
+export function pairCmSpeed(v1, a1, v2, a2) {
+  const vx = v1 * Math.cos(a1) + v2 * Math.cos(a2);
+  const vy = v1 * Math.sin(a1) + v2 * Math.sin(a2);
+  return Math.hypot(vx, vy) / 2;
+}
+
+export function pairCmDistance(params, i, j, time) {
+  return (
+    pairCmSpeed(
+      paramValue(params, "v1", i, j),
+      paramValue(params, "a1", i, j),
+      paramValue(params, "v2", i, j),
+      paramValue(params, "a2", i, j),
+    ) * time
+  );
+}
+
+/** Midpoint samples of the radial integral. The pair metric shader uses the same bound. */
+export const PERIOD_QUAD = 64;
+/** Bisection steps for each turning point, and the outer-radius search. */
+export const PERIOD_BISECT = 60;
+/** Relative gap at which the orbit is treated as circular. */
+export const PERIOD_CIRCULAR = 1e-5;
+/** Outer search stops here. A wider bound orbit is reported as having no period. */
+export const PERIOD_HI_CAP = 1e8;
+
+/**
+ * Time for the separation of two equal masses to repeat.
+ * The force is the Plummer force the integrator uses: α = G m²,
+ * reduced mass μ = m/2. A circular orbit uses
+ * T = 2π sqrt(r / |a_rel|), |a_rel| = 2 G m r / (r²+ε²)^(3/2).
+ * Anything unbound, repulsive (G m ≤ 0), or sitting on itself has no period.
+ * shaders.js duplicates this for the 2-body metric shader.
+ */
+export function pairPeriod(p0x, p0y, v0x, v0y, p1x, p1y, v1x, v1y, G, softening, mass) {
+  const rx = p1x - p0x;
+  const ry = p1y - p0y;
+  const vx = v1x - v0x;
+  const vy = v1y - v0y;
+  const r2 = rx * rx + ry * ry;
+  const r = Math.sqrt(r2);
+  const mu = mass * 0.5;
+  const alpha = G * mass * mass;
+  if (!(alpha > 0) || !(mu > 0) || !(r > 0)) return NaN;
+  const eps2 = softening * softening;
+  const E = 0.5 * mu * (vx * vx + vy * vy) - alpha / Math.sqrt(r2 + eps2);
+  if (!(E < 0)) return NaN;
+  const L = mu * (rx * vy - ry * vx);
+  const l2 = L * L;
+  const veff = (s) => {
+    const s2 = s * s;
+    const cent = l2 === 0 ? 0 : l2 / (2 * mu * s2);
+    return cent - alpha / Math.sqrt(s2 + eps2);
+  };
+  let lo = r;
+  let hi = r;
+  if (!(veff(r) >= E)) {
+    let found = false;
+    for (let i = 0; i < PERIOD_BISECT; i++) {
+      hi *= 2;
+      if (veff(hi) >= E) {
+        found = true;
+        break;
+      }
+      if (!(hi < PERIOD_HI_CAP)) break;
+    }
+    if (!found) return NaN;
+    for (let i = 0; i < PERIOD_BISECT; i++) {
+      const mid = 0.5 * (lo + hi);
+      if (veff(mid) < E) lo = mid;
+      else hi = mid;
+    }
+  }
+  const rout = 0.5 * (lo + hi);
+  let rin = 0;
+  if (l2 > 0) {
+    let a = 0;
+    let b = r;
+    for (let i = 0; i < PERIOD_BISECT; i++) {
+      const mid = 0.5 * (a + b);
+      if (!(veff(mid) < E)) a = mid;
+      else b = mid;
+    }
+    rin = 0.5 * (a + b);
+  }
+  const width = rout - rin;
+  if (!(width > PERIOD_CIRCULAR * Math.max(rout, 1))) {
+    const d2 = r2 + eps2;
+    const d = Math.sqrt(d2);
+    const aRel = (2 * G * mass * r) / (d2 * d);
+    if (!(aRel > 0)) return NaN;
+    return 2 * Math.PI * Math.sqrt(r / aRel);
+  }
+  const coef = Math.sqrt(2 / mu);
+  let sum = 0;
+  for (let k = 0; k < PERIOD_QUAD; k++) {
+    const th = (k + 0.5) * Math.PI / PERIOD_QUAD;
+    const s = (rin + rout) * 0.5 + (rout - rin) * 0.5 * Math.cos(th);
+    const slack = E - veff(s);
+    if (!(slack > 0)) continue;
+    sum += Math.sin(th) / (coef * Math.sqrt(slack));
+  }
+  const T = width * (Math.PI / PERIOD_QUAD) * sum;
+  return T > 0 && Number.isFinite(T) ? T : NaN;
+}
+
 /**
  * Fraction of the local timescale used as a leapfrog step.
  * shaders.js duplicates this; GLSL cannot import it.
@@ -281,130 +453,78 @@ export function pairStepLimit(dx, dy, dvx, dvy, gm, eps2) {
   return t === t && t >= 0 ? t : ADAPTIVE_SENTINEL;
 }
 
-function trioStepLimit(px, py, vx, vy, i0, gm, eps2) {
-  const i1 = i0 + 1;
-  const i2 = i0 + 2;
-  let t = pairStepLimit(
-    px[i1] - px[i0],
-    py[i1] - py[i0],
-    vx[i1] - vx[i0],
-    vy[i1] - vy[i0],
-    gm,
-    eps2,
-  );
-  const t02 = pairStepLimit(
-    px[i2] - px[i0],
-    py[i2] - py[i0],
-    vx[i2] - vx[i0],
-    vy[i2] - vy[i0],
-    gm,
-    eps2,
-  );
-  const t12 = pairStepLimit(
-    px[i2] - px[i1],
-    py[i2] - py[i1],
-    vx[i2] - vx[i1],
-    vy[i2] - vy[i1],
-    gm,
-    eps2,
-  );
-  if (t02 < t) t = t02;
-  if (t12 < t) t = t12;
-  return ADAPTIVE_ETA * t;
+/**
+ * Softened kicks for `count` bodies packed at `i0`. Pair order is
+ * (0,1), (0,2), … so a trio matches the unrolled three-pair kick.
+ */
+function kickBodies(px, py, ax, ay, i0, count, gm, eps2) {
+  for (let i = 0; i < count; i++) {
+    ax[i0 + i] = 0;
+    ay[i0 + i] = 0;
+  }
+  for (let i = 0; i < count; i++) {
+    for (let j = i + 1; j < count; j++) {
+      const dx = px[i0 + j] - px[i0 + i];
+      const dy = py[i0 + j] - py[i0 + i];
+      const inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
+      const k = gm * inv * inv * inv;
+      ax[i0 + i] += k * dx;
+      ay[i0 + i] += k * dy;
+      ax[i0 + j] -= k * dx;
+      ay[i0 + j] -= k * dy;
+    }
+  }
 }
 
-function kickTrio(px, py, ax, ay, i0, gm, eps2) {
-  const i1 = i0 + 1;
-  const i2 = i0 + 2;
-  const x0 = px[i0];
-  const y0 = py[i0];
-  const x1 = px[i1];
-  const y1 = py[i1];
-  const x2 = px[i2];
-  const y2 = py[i2];
-  let ax0 = 0;
-  let ay0 = 0;
-  let ax1 = 0;
-  let ay1 = 0;
-  let ax2 = 0;
-  let ay2 = 0;
-
-  let dx = x1 - x0;
-  let dy = y1 - y0;
-  let inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-  let k = gm * inv * inv * inv;
-  ax0 += k * dx;
-  ay0 += k * dy;
-  ax1 -= k * dx;
-  ay1 -= k * dy;
-
-  dx = x2 - x0;
-  dy = y2 - y0;
-  inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-  k = gm * inv * inv * inv;
-  ax0 += k * dx;
-  ay0 += k * dy;
-  ax2 -= k * dx;
-  ay2 -= k * dy;
-
-  dx = x2 - x1;
-  dy = y2 - y1;
-  inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-  k = gm * inv * inv * inv;
-  ax1 += k * dx;
-  ay1 += k * dy;
-  ax2 -= k * dx;
-  ay2 -= k * dy;
-
-  ax[i0] = ax0;
-  ay[i0] = ay0;
-  ax[i1] = ax1;
-  ay[i1] = ay1;
-  ax[i2] = ax2;
-  ay[i2] = ay2;
+function bodiesStepLimit(px, py, vx, vy, i0, count, gm, eps2) {
+  let t = ADAPTIVE_SENTINEL;
+  for (let i = 0; i < count; i++) {
+    for (let j = i + 1; j < count; j++) {
+      const lim = pairStepLimit(
+        px[i0 + j] - px[i0 + i],
+        py[i0 + j] - py[i0 + i],
+        vx[i0 + j] - vx[i0 + i],
+        vy[i0 + j] - vy[i0 + i],
+        gm,
+        eps2,
+      );
+      if (lim < t) t = lim;
+    }
+  }
+  return ADAPTIVE_ETA * t;
 }
 
 /**
  * Consume exactly `dt` with variable kick–drift–kick steps.
- * Accelerations for this trio must already match the positions.
+ * Accelerations at `i0` must already match the positions.
  * Only the last pass widens a step that would otherwise run past the
  * microstep budget, so earlier passes keep the fine step.
  */
-function subcycleTrio(px, py, vx, vy, ax, ay, i0, dt, gm, eps2) {
+function subcycleBodies(px, py, vx, vy, ax, ay, i0, count, dt, gm, eps2) {
   let left = dt;
   const passes = ADAPTIVE_MICRO_MAX / ADAPTIVE_PASS;
-  const i1 = i0 + 1;
-  const i2 = i0 + 2;
   for (let pass = 0; pass < passes; pass++) {
     const force = pass === passes - 1;
     for (let s = 0; s < ADAPTIVE_PASS; s++) {
       if (!(left > ADAPTIVE_DUST)) return;
-      let h = Math.min(left, trioStepLimit(px, py, vx, vy, i0, gm, eps2));
+      let h = Math.min(left, bodiesStepLimit(px, py, vx, vy, i0, count, gm, eps2));
       if (force) {
         const floor = left / (ADAPTIVE_PASS - s);
         if (floor > h) h = floor;
       }
       if (!(h > 0) || h > left) h = left;
       const half = 0.5 * h;
-      vx[i0] += ax[i0] * half;
-      vy[i0] += ay[i0] * half;
-      vx[i1] += ax[i1] * half;
-      vy[i1] += ay[i1] * half;
-      vx[i2] += ax[i2] * half;
-      vy[i2] += ay[i2] * half;
-      px[i0] += vx[i0] * h;
-      py[i0] += vy[i0] * h;
-      px[i1] += vx[i1] * h;
-      py[i1] += vy[i1] * h;
-      px[i2] += vx[i2] * h;
-      py[i2] += vy[i2] * h;
-      kickTrio(px, py, ax, ay, i0, gm, eps2);
-      vx[i0] += ax[i0] * half;
-      vy[i0] += ay[i0] * half;
-      vx[i1] += ax[i1] * half;
-      vy[i1] += ay[i1] * half;
-      vx[i2] += ax[i2] * half;
-      vy[i2] += ay[i2] * half;
+      for (let b = 0; b < count; b++) {
+        vx[i0 + b] += ax[i0 + b] * half;
+        vy[i0 + b] += ay[i0 + b] * half;
+        px[i0 + b] += vx[i0 + b] * h;
+        py[i0 + b] += vy[i0 + b] * h;
+      }
+      kickBodies(px, py, ax, ay, i0, count, gm, eps2);
+      for (let b = 0; b < count; b++) {
+        vx[i0 + b] += ax[i0 + b] * half;
+        vy[i0 + b] += ay[i0 + b] * half;
+      }
       left -= h;
       if (!(left > ADAPTIVE_DUST)) left = 0;
     }
@@ -428,9 +548,11 @@ export class Ensemble {
     this.params = next;
 
     const count = (j1 - j0) * n;
-    if (allocate || !this.px || this.count !== count) {
+    const stride = next.bodies === 2 ? 2 : 3;
+    if (allocate || !this.px || this.count !== count || this.stride !== stride) {
+      this.stride = stride;
       this.count = count;
-      this.bodies = count * 3;
+      this.bodies = count * stride;
       this.px = new Float32Array(this.bodies);
       this.py = new Float32Array(this.bodies);
       this.vx = new Float32Array(this.bodies);
@@ -453,6 +575,12 @@ export class Ensemble {
    * θ = 2π (i+½)/n and φ = 2π (1 − (j+½)/n).
    */
   anglesAt(i, j) {
+    if (this.params.bodies === 2) {
+      return {
+        theta: this.valueAt("a1", i, j),
+        phi: this.valueAt("a2", i, j),
+      };
+    }
     return {
       theta: this.valueAt("a2", i, j),
       phi: this.valueAt("a3", i, j),
@@ -474,113 +602,55 @@ export class Ensemble {
   }
 
   reset() {
+    const stride = this.stride || 3;
     const { n, j0, j1 } = this.params;
     const { px, py, vx, vy } = this;
-
     for (let j = j0; j < j1; j++) {
       for (let i = 0; i < n; i++) {
-        const s = ((j - j0) * n + i) * 3;
-        const v1 = this.valueAt("v1", i, j);
-        const v2 = this.valueAt("v2", i, j);
-        const v3 = this.valueAt("v3", i, j);
-        const a1 = this.valueAt("a1", i, j);
-        const a2 = this.valueAt("a2", i, j);
-        const a3 = this.valueAt("a3", i, j);
-
-        px[s] = this.valueAt("x1", i, j);
-        py[s] = this.valueAt("y1", i, j);
-        px[s + 1] = this.valueAt("x2", i, j);
-        py[s + 1] = this.valueAt("y2", i, j);
-        px[s + 2] = this.valueAt("x3", i, j);
-        py[s + 2] = this.valueAt("y3", i, j);
-
-        vx[s] = v1 * Math.cos(a1);
-        vy[s] = v1 * Math.sin(a1);
-        vx[s + 1] = v2 * Math.cos(a2);
-        vy[s + 1] = v2 * Math.sin(a2);
-        vx[s + 2] = v3 * Math.cos(a3);
-        vy[s + 2] = v3 * Math.sin(a3);
+        const s = ((j - j0) * n + i) * stride;
+        for (let b = 0; b < stride; b++) {
+          const k = b + 1;
+          const speed = this.valueAt(`v${k}`, i, j);
+          const angle = this.valueAt(`a${k}`, i, j);
+          px[s + b] = this.valueAt(`x${k}`, i, j);
+          py[s + b] = this.valueAt(`y${k}`, i, j);
+          vx[s + b] = speed * Math.cos(angle);
+          vy[s + b] = speed * Math.sin(angle);
+        }
       }
     }
-
     this.time = 0;
     this.steps = 0;
     this._accelerations();
   }
 
   _accelerations() {
+    const stride = this.stride || 3;
     const { n, j0, mass, axisX, axisY, fixed } = this.params;
     const { px, py, ax, ay, count } = this;
     const gVaries = axisX === "G" || axisY === "G";
     const eVaries = axisX === "softening" || axisY === "softening";
-
-    const kick = (gm, eps2, i0, i1, i2) => {
-      const x0 = px[i0];
-      const y0 = py[i0];
-      const x1 = px[i1];
-      const y1 = py[i1];
-      const x2 = px[i2];
-      const y2 = py[i2];
-
-      let ax0 = 0;
-      let ay0 = 0;
-      let ax1 = 0;
-      let ay1 = 0;
-      let ax2 = 0;
-      let ay2 = 0;
-
-      let dx = x1 - x0;
-      let dy = y1 - y0;
-      let inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-      let k = gm * inv * inv * inv;
-      ax0 += k * dx;
-      ay0 += k * dy;
-      ax1 -= k * dx;
-      ay1 -= k * dy;
-
-      dx = x2 - x0;
-      dy = y2 - y0;
-      inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-      k = gm * inv * inv * inv;
-      ax0 += k * dx;
-      ay0 += k * dy;
-      ax2 -= k * dx;
-      ay2 -= k * dy;
-
-      dx = x2 - x1;
-      dy = y2 - y1;
-      inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-      k = gm * inv * inv * inv;
-      ax1 += k * dx;
-      ay1 += k * dy;
-      ax2 -= k * dx;
-      ay2 -= k * dy;
-
-      ax[i0] = ax0;
-      ay[i0] = ay0;
-      ax[i1] = ax1;
-      ay[i1] = ay1;
-      ax[i2] = ax2;
-      ay[i2] = ay2;
+    const gmOf = (s) => {
+      if (!gVaries && !eVaries) return fixed.G * mass;
+      const i = s % n;
+      const j = j0 + ((s / n) | 0);
+      return (gVaries ? this.valueAt("G", i, j) : fixed.G) * mass;
     };
-
+    const epsOf = (s) => {
+      if (!eVaries) return fixed.softening * fixed.softening;
+      const i = s % n;
+      const j = j0 + ((s / n) | 0);
+      const soft = this.valueAt("softening", i, j);
+      return soft * soft;
+    };
     if (!gVaries && !eVaries) {
       const gm = fixed.G * mass;
       const eps2 = fixed.softening * fixed.softening;
-      for (let s = 0; s < count; s++) {
-        const i0 = s * 3;
-        kick(gm, eps2, i0, i0 + 1, i0 + 2);
-      }
+      for (let s = 0; s < count; s++) kickBodies(px, py, ax, ay, s * stride, stride, gm, eps2);
       return;
     }
-
     for (let s = 0; s < count; s++) {
-      const i = s % n;
-      const j = j0 + ((s / n) | 0);
-      const G = gVaries ? this.valueAt("G", i, j) : fixed.G;
-      const softening = eVaries ? this.valueAt("softening", i, j) : fixed.softening;
-      const i0 = s * 3;
-      kick(G * mass, softening * softening, i0, i0 + 1, i0 + 2);
+      kickBodies(px, py, ax, ay, s * stride, stride, gmOf(s), epsOf(s));
     }
   }
 
@@ -618,6 +688,7 @@ export class Ensemble {
   }
 
   _stepAdaptive(dt, substeps) {
+    const stride = this.stride || 3;
     const { px, py, vx, vy, ax, ay, count } = this;
     const { n, j0, mass, axisX, axisY, fixed } = this.params;
     const gVaries = axisX === "G" || axisY === "G";
@@ -638,7 +709,7 @@ export class Ensemble {
             eps2 = soft * soft;
           }
         }
-        subcycleTrio(px, py, vx, vy, ax, ay, s * 3, dt, gm, eps2);
+        subcycleBodies(px, py, vx, vy, ax, ay, s * stride, stride, dt, gm, eps2);
       }
       this.time += dt;
       this.steps += 1;
@@ -649,20 +720,13 @@ export class Ensemble {
    * Fill `this.metric` (and `this.basin` when relevant) for the current
    * snapshot. Returns { min, max } of the plotted scalar.
    *
-   * Metrics:
-   *   cm      — |R_cm| from the initial net momentum
-   *   rms     — RMS body distance from the origin
-   *   spread  — RMS body distance from the system's own CM
-   *   max     — farthest body from the origin
-   *   basin   — which body is farthest from the origin (0/1/2), metric = that distance
-   *   basinCm — which body is farthest from that system's CM (0/1/2), metric = that distance
-   *   theta1  — polar angle of body 1 (left) about the origin
-   *   theta2  — polar angle of body 2 (middle) about the origin
-   *   theta3  — polar angle of body 3 (right) about the origin
-   *   theta1cm, theta2cm, theta3cm — the same angles about that system's CM
+   * Metrics divide by the body count. The tie goes to the earliest body
+   * that is at least as far as every other body, which keeps the old
+   * three-body order: body 2 beats a tie, then body 3, else body 1.
    */
   computeMetric(kind = "cm") {
-    const { px, py, count, metric, basin, params } = this;
+    const stride = this.stride || 3;
+    const { px, py, vx, vy, count, metric, basin, params } = this;
     const { n, j0, j1 } = params;
     let min = Infinity;
     let max = -Infinity;
@@ -682,94 +746,142 @@ export class Ensemble {
     if (kind === "cm") {
       let s = 0;
       for (let j = j0; j < j1; j++) {
-        for (let i = 0; i < n; i++, s++) {
-          record(s, this.analyticCmDistance(i, j));
+        for (let i = 0; i < n; i++, s++) record(s, this.analyticCmDistance(i, j));
+      }
+      return done();
+    }
+
+    const polar = /^theta(\d)(cm)?$/.exec(kind);
+    if (polar) {
+      const body = +polar[1] - 1;
+      const about = polar[2] === "cm";
+      for (let s = 0; s < count; s++) {
+        const base = s * stride;
+        if (body < 0 || body >= stride) {
+          record(s, NaN);
+          continue;
         }
+        let x = px[base + body];
+        let y = py[base + body];
+        if (about) {
+          let cx = 0;
+          let cy = 0;
+          for (let b = 0; b < stride; b++) {
+            cx += px[base + b];
+            cy += py[base + b];
+          }
+          x -= cx / stride;
+          y -= cy / stride;
+        }
+        record(s, polarAngle(x, y));
       }
       return done();
     }
 
-    if (kind === "theta1" || kind === "theta2" || kind === "theta3") {
-      const body = kind === "theta2" ? 1 : kind === "theta3" ? 2 : 0;
+    if (kind === "period") {
+      const mass = params.mass;
       for (let s = 0; s < count; s++) {
-        record(s, polarAngle(px[s * 3 + body], py[s * 3 + body]));
-      }
-      return done();
-    }
-
-    if (kind === "theta1cm" || kind === "theta2cm" || kind === "theta3cm") {
-      const body = kind === "theta2cm" ? 1 : kind === "theta3cm" ? 2 : 0;
-      for (let s = 0; s < count; s++) {
-        const b = s * 3;
-        const cx = (px[b] + px[b + 1] + px[b + 2]) / 3;
-        const cy = (py[b] + py[b + 1] + py[b + 2]) / 3;
-        record(s, polarAngle(px[b + body] - cx, py[b + body] - cy));
+        if (stride !== 2) {
+          record(s, NaN);
+          continue;
+        }
+        const base = s * stride;
+        const i = s % n;
+        const j = j0 + ((s / n) | 0);
+        record(
+          s,
+          pairPeriod(
+            px[base],
+            py[base],
+            vx[base],
+            vy[base],
+            px[base + 1],
+            py[base + 1],
+            vx[base + 1],
+            vy[base + 1],
+            this.valueAt("G", i, j),
+            this.valueAt("softening", i, j),
+            mass,
+          ),
+        );
       }
       return done();
     }
 
     for (let s = 0; s < count; s++) {
-      const b = s * 3;
-      const x0 = px[b];
-      const y0 = py[b];
-      const x1 = px[b + 1];
-      const y1 = py[b + 1];
-      const x2 = px[b + 2];
-      const y2 = py[b + 2];
+      const base = s * stride;
+      let cx = 0;
+      let cy = 0;
+      for (let b = 0; b < stride; b++) {
+        cx += px[base + b];
+        cy += py[base + b];
+      }
+      cx /= stride;
+      cy /= stride;
       let value;
-
       if (kind === "rms") {
-        value = Math.sqrt((x0 * x0 + y0 * y0 + x1 * x1 + y1 * y1 + x2 * x2 + y2 * y2) / 3);
+        let sum = 0;
+        for (let b = 0; b < stride; b++) {
+          const x = px[base + b];
+          const y = py[base + b];
+          sum += x * x + y * y;
+        }
+        value = Math.sqrt(sum / stride);
       } else if (kind === "spread") {
-        const cx = (x0 + x1 + x2) / 3;
-        const cy = (y0 + y1 + y2) / 3;
-        const d0 = (x0 - cx) * (x0 - cx) + (y0 - cy) * (y0 - cy);
-        const d1 = (x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy);
-        const d2 = (x2 - cx) * (x2 - cx) + (y2 - cy) * (y2 - cy);
-        value = Math.sqrt((d0 + d1 + d2) / 3);
-      } else if (kind === "basinCm") {
-        const cx = (x0 + x1 + x2) / 3;
-        const cy = (y0 + y1 + y2) / 3;
-        const r0 = Math.hypot(x0 - cx, y0 - cy);
-        const r1 = Math.hypot(x1 - cx, y1 - cy);
-        const r2 = Math.hypot(x2 - cx, y2 - cy);
-        let which = 0;
-        if (r1 >= r0 && r1 >= r2) which = 1;
-        else if (r2 >= r0 && r2 >= r1) which = 2;
-        basin[s] = which;
-        value = which === 0 ? r0 : which === 1 ? r1 : r2;
+        let sum = 0;
+        for (let b = 0; b < stride; b++) {
+          const dx = px[base + b] - cx;
+          const dy = py[base + b] - cy;
+          sum += dx * dx + dy * dy;
+        }
+        value = Math.sqrt(sum / stride);
       } else {
-        const r0 = Math.hypot(x0, y0);
-        const r1 = Math.hypot(x1, y1);
-        const r2 = Math.hypot(x2, y2);
+        const about = kind === "basinCm";
+        const radii = [];
+        for (let b = 0; b < stride; b++) {
+          const x = px[base + b] - (about ? cx : 0);
+          const y = py[base + b] - (about ? cy : 0);
+          radii.push(Math.hypot(x, y));
+        }
         let which = 0;
-        if (r1 >= r0 && r1 >= r2) which = 1;
-        else if (r2 >= r0 && r2 >= r1) which = 2;
+        for (let b = 1; b < stride; b++) {
+          let wins = true;
+          for (let k = 0; k < stride; k++) if (radii[b] < radii[k]) wins = false;
+          if (wins) {
+            which = b;
+            break;
+          }
+        }
         basin[s] = which;
-        value = which === 0 ? r0 : which === 1 ? r1 : r2;
+        value = radii[which];
       }
       record(s, value);
     }
-
     return done();
   }
 
   systemState(i, j) {
     const { n, j0, j1 } = this.params;
     if (i < 0 || j < j0 || i >= n || j >= j1) return null;
-    const s = ((j - j0) * n + i) * 3;
-    return {
-      i,
-      j,
-      theta: this.valueAt("a2", i, j),
-      phi: this.valueAt("a3", i, j),
-      time: this.time,
-      bodies: [0, 1, 2].map((b) => ({
+    const stride = this.stride === 2 ? 2 : 3;
+    const s = ((j - j0) * n + i) * stride;
+    const angles = this.anglesAt(i, j);
+    const bodies = [];
+    for (let b = 0; b < stride; b++) {
+      bodies.push({
         x: this.px[s + b],
         y: this.py[s + b],
         vx: this.vx[s + b],
         vy: this.vy[s + b],
-      })),
+      });
+    }
+    return {
+      i,
+      j,
+      theta: angles.theta,
+      phi: angles.phi,
+      time: this.time,
+      bodies,
     };
   }
 
@@ -779,35 +891,45 @@ export class Ensemble {
    * (body 1 at rest, bodies 2 and 3 at speed V) this is (2V/3)|cos((θ−φ)/2)| t.
    */
   analyticCmDistance(i, j, time = this.time) {
+    if (this.params.bodies === 2) return pairCmDistance(this.params, i, j, time);
     return cmDistance(this.params, i, j, time);
   }
 }
 
 /**
- * A single 3-body system with the same initial-condition family,
- * used for the orbit preview.
+ * One planar system of `count` equal masses. The grid and the preview
+ * both call kickBodies, so a change to the force or the adaptive step
+ * lands in one place. ThreeBody keeps the legacy line helper.
  */
-export class ThreeBody {
-  constructor(params = {}) {
-    this.params = normalizeParams(null, params);
-    this.px = new Float64Array(3);
-    this.py = new Float64Array(3);
-    this.vx = new Float64Array(3);
-    this.vy = new Float64Array(3);
-    this.ax = new Float64Array(3);
-    this.ay = new Float64Array(3);
+class PlanarBody {
+  constructor(count, params) {
+    this.count = count;
+    const incoming = { ...(params || {}) };
+    if (count === 2) incoming.bodies = 2;
+    this.params = normalizeParams(null, incoming);
+    this.px = new Float64Array(count);
+    this.py = new Float64Array(count);
+    this.vx = new Float64Array(count);
+    this.vy = new Float64Array(count);
+    this.ax = new Float64Array(count);
+    this.ay = new Float64Array(count);
     this.time = 0;
   }
 
   copySystem(ensemble, i, j) {
-    this.params = normalizeParams(null, ensemble.params);
+    const incoming = { ...ensemble.params };
+    if (this.count === 2) incoming.bodies = 2;
+    this.params = normalizeParams(null, incoming);
     this.params.G = ensemble.valueAt("G", i, j);
     this.params.softening = ensemble.valueAt("softening", i, j);
-    this.theta = ensemble.valueAt("a2", i, j);
-    this.phi = ensemble.valueAt("a3", i, j);
+    const angles = ensemble.anglesAt(i, j);
+    this.theta = angles.theta;
+    this.phi = angles.phi;
     const j0 = ensemble.params.j0 || 0;
-    const s = ((j - j0) * ensemble.params.n + i) * 3;
-    for (let b = 0; b < 3; b++) {
+    const stride = ensemble.stride || 3;
+    const s = ((j - j0) * ensemble.params.n + i) * stride;
+    const n = Math.min(this.count, stride);
+    for (let b = 0; b < n; b++) {
       this.px[b] = ensemble.px[s + b];
       this.py[b] = ensemble.py[s + b];
       this.vx[b] = ensemble.vx[s + b];
@@ -815,6 +937,81 @@ export class ThreeBody {
     }
     this.time = ensemble.time;
     this._accelerations();
+  }
+
+  _accelerations() {
+    const { G, mass, softening } = this.params;
+    const eps2 = softening * softening;
+    kickBodies(this.px, this.py, this.ax, this.ay, 0, this.count, G * mass, eps2);
+  }
+
+  step(dt, substeps = 1, adaptive = false) {
+    if (adaptive) {
+      const { G, mass, softening } = this.params;
+      const gm = G * mass;
+      const eps2 = softening * softening;
+      for (let k = 0; k < substeps; k++) {
+        subcycleBodies(this.px, this.py, this.vx, this.vy, this.ax, this.ay, 0, this.count, dt, gm, eps2);
+        this.time += dt;
+      }
+      return;
+    }
+    const { px, py, vx, vy, ax, ay, count } = this;
+    const h = dt;
+    const half = 0.5 * h;
+    for (let k = 0; k < substeps; k++) {
+      for (let i = 0; i < count; i++) {
+        vx[i] += ax[i] * half;
+        vy[i] += ay[i] * half;
+        px[i] += vx[i] * h;
+        py[i] += vy[i] * h;
+      }
+      this._accelerations();
+      for (let i = 0; i < count; i++) {
+        vx[i] += ax[i] * half;
+        vy[i] += ay[i] * half;
+      }
+      this.time += h;
+    }
+  }
+
+  cm() {
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < this.count; i++) {
+      x += this.px[i];
+      y += this.py[i];
+    }
+    return { x: x / this.count, y: y / this.count };
+  }
+
+  energy() {
+    const { G, mass, softening } = this.params;
+    const eps2 = softening * softening;
+    let ke = 0;
+    let pe = 0;
+    for (let i = 0; i < this.count; i++) {
+      ke += 0.5 * mass * (this.vx[i] * this.vx[i] + this.vy[i] * this.vy[i]);
+    }
+    for (let i = 0; i < this.count; i++) {
+      for (let j = i + 1; j < this.count; j++) {
+        const dx = this.px[j] - this.px[i];
+        const dy = this.py[j] - this.py[i];
+        const r = Math.sqrt(dx * dx + dy * dy + eps2);
+        pe -= (G * mass * mass) / r;
+      }
+    }
+    return { ke, pe, total: ke + pe };
+  }
+}
+
+/**
+ * A single 3-body system with the same initial-condition family,
+ * used for the orbit preview.
+ */
+export class ThreeBody extends PlanarBody {
+  constructor(params = {}) {
+    super(3, params);
   }
 
   /**
@@ -840,80 +1037,11 @@ export class ThreeBody {
     this.time = 0;
     this._accelerations();
   }
+}
 
-  _accelerations() {
-    const { G, mass, softening } = this.params;
-    const gm = G * mass;
-    const eps2 = softening * softening;
-    const { px, py, ax, ay } = this;
-    ax[0] = ay[0] = ax[1] = ay[1] = ax[2] = ay[2] = 0;
-    for (let i = 0; i < 3; i++) {
-      for (let j = i + 1; j < 3; j++) {
-        const dx = px[j] - px[i];
-        const dy = py[j] - py[i];
-        const inv = 1 / Math.sqrt(dx * dx + dy * dy + eps2);
-        const k = gm * inv * inv * inv;
-        ax[i] += k * dx;
-        ay[i] += k * dy;
-        ax[j] -= k * dx;
-        ay[j] -= k * dy;
-      }
-    }
-  }
-
-  step(dt, substeps = 1, adaptive = false) {
-    if (adaptive) {
-      const { G, mass, softening } = this.params;
-      const gm = G * mass;
-      const eps2 = softening * softening;
-      for (let k = 0; k < substeps; k++) {
-        subcycleTrio(this.px, this.py, this.vx, this.vy, this.ax, this.ay, 0, dt, gm, eps2);
-        this.time += dt;
-      }
-      return;
-    }
-    const { px, py, vx, vy, ax, ay } = this;
-    const h = dt;
-    const half = 0.5 * h;
-    for (let k = 0; k < substeps; k++) {
-      for (let i = 0; i < 3; i++) {
-        vx[i] += ax[i] * half;
-        vy[i] += ay[i] * half;
-        px[i] += vx[i] * h;
-        py[i] += vy[i] * h;
-      }
-      this._accelerations();
-      for (let i = 0; i < 3; i++) {
-        vx[i] += ax[i] * half;
-        vy[i] += ay[i] * half;
-      }
-      this.time += h;
-    }
-  }
-
-  cm() {
-    return {
-      x: (this.px[0] + this.px[1] + this.px[2]) / 3,
-      y: (this.py[0] + this.py[1] + this.py[2]) / 3,
-    };
-  }
-
-  energy() {
-    const { G, mass, softening } = this.params;
-    const eps2 = softening * softening;
-    let ke = 0;
-    let pe = 0;
-    for (let i = 0; i < 3; i++) {
-      ke += 0.5 * mass * (this.vx[i] * this.vx[i] + this.vy[i] * this.vy[i]);
-    }
-    for (let i = 0; i < 3; i++) {
-      for (let j = i + 1; j < 3; j++) {
-        const dx = this.px[j] - this.px[i];
-        const dy = this.py[j] - this.py[i];
-        const r = Math.sqrt(dx * dx + dy * dy + eps2);
-        pe -= (G * mass * mass) / r;
-      }
-    }
-    return { ke, pe, total: ke + pe };
+/** The selected system on the 2-body page. Same integrator as ThreeBody. */
+export class PairBody extends PlanarBody {
+  constructor(params = {}) {
+    super(2, params);
   }
 }

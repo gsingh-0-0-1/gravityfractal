@@ -1,12 +1,24 @@
 /**
- * GLSL ES 3.00 sources for the GPU ensemble.
- * Kind codes match gpu-ensemble.js: cm 0, rms 1, max 2, spread 3,
- * basin 4, theta1 5, theta2 6, theta3 7, basinCm 8,
- * theta1cm 9, theta2cm 10, theta3cm 11.
- * A polar angle at the origin, or at the center of mass, is the sentinel 1e20
- * (not a NaN): some GPUs
- * flush NaNs, and 1e20 is outside both ±π and any distance this sim reaches.
+ * GLSL ES 3.00 sources for the planar ensemble.
+ * One builder serves the 2-body and 3-body pages. Kind codes match
+ * gpu-ensemble.js: cm 0, rms 1, max 2, spread 3, basin 4, theta1 5,
+ * theta2 6, theta3 7, basinCm 8, theta1cm 9, theta2cm 10, theta3cm 11.
+ * Period is kind 12 and is emitted only for two bodies. It duplicates
+ * pairPeriod in ensemble.js, including that file's quadrature constants.
+ * A polar angle at the origin, or at the center of mass, and a pair with
+ * no period, are the sentinel 1e20 (not a NaN): some GPUs flush NaNs, and
+ * 1e20 is outside both ±π and any distance this sim reaches.
+ *
+ * Parameter layout for `count` bodies: speeds, headings, G, softening,
+ * then each body's x, y. For three bodies that is the existing indices,
+ * with G at 6 and softening at 7.
  */
+import {
+  PERIOD_BISECT,
+  PERIOD_CIRCULAR,
+  PERIOD_HI_CAP,
+  PERIOD_QUAD,
+} from "./ensemble.js";
 
 export const fullscreenVert = `#version 300 es
 precision highp float;
@@ -16,26 +28,42 @@ void main() {
 }
 `;
 
-const prelude = `#version 300 es
+function nestMin(parts) {
+  if (parts.length === 1) return parts[0];
+  const mid = Math.ceil(parts.length / 2);
+  return `min(${nestMin(parts.slice(0, mid))}, ${nestMin(parts.slice(mid))})`;
+}
+
+/**
+ * Fragment shaders for a planar equal-mass ensemble of `count` bodies.
+ * `count` is 2 or 3. Basin anchors are the left and right samples for
+ * two bodies, and left, middle, right for three.
+ */
+export function planarShaders(count) {
+  const nParam = 4 * count + 2;
+  const gIndex = 2 * count;
+  const eIndex = gIndex + 1;
+  const anchors = count === 2 ? [0.12, 0.88] : [0.12, 0.5, 0.88];
+  const uniforms = [];
+  const fixedIfs = [];
+  for (let k = 0; k < nParam; k++) {
+    uniforms.push(`uniform float uFixed${k};`);
+    fixedIfs.push(`  if (id == ${k}) return uFixed${k};`);
+  }
+  const samplers = [];
+  const outs = [];
+  for (let b = 0; b < count; b++) {
+    samplers.push(`uniform sampler2D uB${b};`);
+    outs.push(`layout(location = ${b}) out vec4 out${b};`);
+  }
+
+  const prelude = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
 
 uniform float uN;
-uniform float uFixed0;
-uniform float uFixed1;
-uniform float uFixed2;
-uniform float uFixed3;
-uniform float uFixed4;
-uniform float uFixed5;
-uniform float uFixed6;
-uniform float uFixed7;
-uniform float uFixed8;
-uniform float uFixed9;
-uniform float uFixed10;
-uniform float uFixed11;
-uniform float uFixed12;
-uniform float uFixed13;
+${uniforms.join("\n")}
 uniform int uAxisX;
 uniform int uAxisY;
 uniform float uMinX;
@@ -43,22 +71,9 @@ uniform float uMaxX;
 uniform float uMinY;
 uniform float uMaxY;
 
-// Indices match PARAM_INDEX. 6 is G, 7 is softening, 8–13 are x1, y1, x2, y2, x3, y3.
+// Speeds, headings, then G at ${gIndex} and softening at ${eIndex}, then x,y pairs.
 float fixedAt(int id) {
-  if (id == 0) return uFixed0;
-  if (id == 1) return uFixed1;
-  if (id == 2) return uFixed2;
-  if (id == 3) return uFixed3;
-  if (id == 4) return uFixed4;
-  if (id == 5) return uFixed5;
-  if (id == 6) return uFixed6;
-  if (id == 7) return uFixed7;
-  if (id == 8) return uFixed8;
-  if (id == 9) return uFixed9;
-  if (id == 10) return uFixed10;
-  if (id == 11) return uFixed11;
-  if (id == 12) return uFixed12;
-  if (id == 13) return uFixed13;
+${fixedIfs.join("\n")}
   return 0.0;
 }
 
@@ -70,28 +85,63 @@ float param(int id) {
 }
 `;
 
-export const resetFrag = `${prelude}
-layout(location = 0) out vec4 out0;
-layout(location = 1) out vec4 out1;
-layout(location = 2) out vec4 out2;
+  const resetLines = [];
+  for (let b = 0; b < count; b++) {
+    const x = eIndex + 1 + 2 * b;
+    resetLines.push(
+      `  float v${b} = param(${b});`,
+      `  float a${b} = param(${count + b});`,
+      `  out${b} = vec4(param(${x}), param(${x + 1}), v${b} * cos(a${b}), v${b} * sin(a${b}));`,
+    );
+  }
+  const resetFrag = `${prelude}
+${outs.join("\n")}
 
 void main() {
-  float v1 = param(0);
-  float v2 = param(1);
-  float v3 = param(2);
-  float a1 = param(3);
-  float a2 = param(4);
-  float a3 = param(5);
-  out0 = vec4(param(8), param(9), v1 * cos(a1), v1 * sin(a1));
-  out1 = vec4(param(10), param(11), v2 * cos(a2), v2 * sin(a2));
-  out2 = vec4(param(12), param(13), v3 * cos(a3), v3 * sin(a3));
+${resetLines.join("\n")}
 }
 `;
 
-export const stepFrag = `${prelude}
-uniform sampler2D uB0;
-uniform sampler2D uB1;
-uniform sampler2D uB2;
+  const accelArgs = [];
+  const accelOut = [];
+  const accelZero = [];
+  const accelPairs = [];
+  const limitParts = [];
+  const declareA = [];
+  const fetch = [];
+  const writeOut = [];
+  for (let b = 0; b < count; b++) {
+    accelArgs.push(`vec2 p${b}`);
+    accelOut.push(`out vec2 a${b}`);
+    accelZero.push(`  a${b} = vec2(0.0);`);
+    declareA.push(`a${b}`);
+    fetch.push(
+      `  vec4 raw${b} = texelFetch(uB${b}, p, 0);`,
+      `  vec2 p${b} = raw${b}.xy;`,
+      `  vec2 v${b} = raw${b}.zw;`,
+    );
+    writeOut.push(`  out${b} = vec4(p${b}, v${b});`);
+  }
+  for (let i = 0; i < count; i++) {
+    for (let j = i + 1; j < count; j++) {
+      accelPairs.push(`  pair(a${i}, a${j}, p${j} - p${i}, gm, eps2);`);
+      limitParts.push(`pairLimit(p${j} - p${i}, v${j} - v${i}, gm, eps2)`);
+    }
+  }
+  const halfKick = (scale) => {
+    const lines = [];
+    for (let b = 0; b < count; b++) lines.push(`      v${b} += a${b} * ${scale};`);
+    return lines.join("\n");
+  };
+  const drift = (scale) => {
+    const lines = [];
+    for (let b = 0; b < count; b++) lines.push(`      p${b} += v${b} * ${scale};`);
+    return lines.join("\n");
+  };
+  const accelCall = `accel(${Array.from({ length: count }, (_, b) => `p${b}`).join(", ")}, gm, eps2, ${declareA.join(", ")});`;
+
+  const stepFrag = `${prelude}
+${samplers.join("\n")}
 uniform sampler2D uLeft;
 uniform float uDt;
 uniform int uSubsteps;
@@ -100,10 +150,8 @@ uniform int uAdaptive;
 uniform int uContinue;
 uniform int uForceFinish;
 
-layout(location = 0) out vec4 out0;
-layout(location = 1) out vec4 out1;
-layout(location = 2) out vec4 out2;
-layout(location = 3) out vec4 outLeft;
+${outs.join("\n")}
+layout(location = ${count}) out vec4 outLeft;
 
 void pair(inout vec2 a0, inout vec2 a1, vec2 d, float gm, float eps2) {
   float inv = 1.0 / sqrt(dot(d, d) + eps2);
@@ -112,13 +160,9 @@ void pair(inout vec2 a0, inout vec2 a1, vec2 d, float gm, float eps2) {
   a1 -= k * d;
 }
 
-void accel(vec2 p0, vec2 p1, vec2 p2, float gm, float eps2, out vec2 a0, out vec2 a1, out vec2 a2) {
-  a0 = vec2(0.0);
-  a1 = vec2(0.0);
-  a2 = vec2(0.0);
-  pair(a0, a1, p1 - p0, gm, eps2);
-  pair(a0, a2, p2 - p0, gm, eps2);
-  pair(a1, a2, p2 - p1, gm, eps2);
+void accel(${accelArgs.join(", ")}, float gm, float eps2, ${accelOut.join(", ")}) {
+${accelZero.join("\n")}
+${accelPairs.join("\n")}
 }
 
 // Longest stable fraction of the local timescale. Matches ADAPTIVE_ETA in ensemble.js.
@@ -137,46 +181,26 @@ float pairLimit(vec2 dr, vec2 dv, float gm, float eps2) {
   return min(tDyn, tCross);
 }
 
-float stepLimit(vec2 p0, vec2 p1, vec2 p2, vec2 v0, vec2 v1, vec2 v2, float gm, float eps2) {
-  return ADAPTIVE_ETA * min(
-    pairLimit(p1 - p0, v1 - v0, gm, eps2),
-    min(
-      pairLimit(p2 - p0, v2 - v0, gm, eps2),
-      pairLimit(p2 - p1, v2 - v1, gm, eps2)
-    )
-  );
+float stepLimit(${accelArgs.join(", ")}, ${Array.from({ length: count }, (_, b) => `vec2 v${b}`).join(", ")}, float gm, float eps2) {
+  return ADAPTIVE_ETA * ${nestMin(limitParts)};
 }
 
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec4 b0 = texelFetch(uB0, p, 0);
-  vec4 b1 = texelFetch(uB1, p, 0);
-  vec4 b2 = texelFetch(uB2, p, 0);
-  vec2 p0 = b0.xy;
-  vec2 p1 = b1.xy;
-  vec2 p2 = b2.xy;
-  vec2 v0 = b0.zw;
-  vec2 v1 = b1.zw;
-  vec2 v2 = b2.zw;
-  float gm = param(6) * uMass;
-  float soft = param(7);
+${fetch.join("\n")}
+  float gm = param(${gIndex}) * uMass;
+  float soft = param(${eIndex});
   float eps2 = soft * soft;
-  vec2 a0, a1, a2;
+  vec2 ${declareA.join(", ")};
   if (uAdaptive == 0) {
     float halfDt = 0.5 * uDt;
     for (int s = 0; s < 64; s++) {
       if (s >= uSubsteps) break;
-      accel(p0, p1, p2, gm, eps2, a0, a1, a2);
-      v0 += a0 * halfDt;
-      v1 += a1 * halfDt;
-      v2 += a2 * halfDt;
-      p0 += v0 * uDt;
-      p1 += v1 * uDt;
-      p2 += v2 * uDt;
-      accel(p0, p1, p2, gm, eps2, a0, a1, a2);
-      v0 += a0 * halfDt;
-      v1 += a1 * halfDt;
-      v2 += a2 * halfDt;
+      ${accelCall}
+${halfKick("halfDt")}
+${drift("uDt")}
+      ${accelCall}
+${halfKick("halfDt")}
     }
     outLeft = vec4(0.0, 0.0, 0.0, 1.0);
   } else {
@@ -186,39 +210,147 @@ void main() {
     float left = uContinue == 1 ? texelFetch(uLeft, p, 0).r : uDt;
     for (int s = 0; s < 64; s++) {
       if (!(left > 1.0e-20)) break;
-      float h = min(left, stepLimit(p0, p1, p2, v0, v1, v2, gm, eps2));
+      float h = min(left, stepLimit(${Array.from({ length: count }, (_, b) => `p${b}`).join(", ")}, ${Array.from({ length: count }, (_, b) => `v${b}`).join(", ")}, gm, eps2));
       if (uForceFinish == 1) h = max(h, left / float(64 - s));
       if (!(h > 0.0) || h > left) h = left;
       float halfH = 0.5 * h;
-      accel(p0, p1, p2, gm, eps2, a0, a1, a2);
-      v0 += a0 * halfH;
-      v1 += a1 * halfH;
-      v2 += a2 * halfH;
-      p0 += v0 * h;
-      p1 += v1 * h;
-      p2 += v2 * h;
-      accel(p0, p1, p2, gm, eps2, a0, a1, a2);
-      v0 += a0 * halfH;
-      v1 += a1 * halfH;
-      v2 += a2 * halfH;
+      ${accelCall}
+${halfKick("halfH")}
+${drift("h")}
+      ${accelCall}
+${halfKick("halfH")}
       left -= h;
       if (left < 1.0e-20) left = 0.0;
     }
     outLeft = vec4(left, 0.0, 0.0, 1.0);
   }
-  out0 = vec4(p0, v0);
-  out1 = vec4(p1, v1);
-  out2 = vec4(p2, v2);
+${writeOut.join("\n")}
 }
 `;
 
-export const metricFrag = `${prelude}
-uniform sampler2D uB0;
-uniform sampler2D uB1;
-uniform sampler2D uB2;
+  const posFetch = [];
+  const posNames = [];
+  for (let b = 0; b < count; b++) {
+    posFetch.push(`  vec2 p${b} = texelFetch(uB${b}, t, 0).xy;`);
+    posNames.push(`p${b}`);
+  }
+  const velLoads = [];
+  for (let b = 0; b < count; b++) {
+    velLoads.push(`    float v${b} = param(${b});`);
+    velLoads.push(`    float a${b} = param(${count + b});`);
+  }
+  const vx = Array.from({ length: count }, (_, b) => `v${b} * cos(a${b})`).join(" + ");
+  const vy = Array.from({ length: count }, (_, b) => `v${b} * sin(a${b})`).join(" + ");
+  const sumPos = posNames.join(" + ");
+  const dotSum = posNames.map((p) => `dot(${p}, ${p})`).join(" + ");
+  const polarKinds = [];
+  const cmPolar = [];
+  for (let b = 0; b < count; b++) {
+    polarKinds.push(`  } else if (uKind == ${5 + b}) {\n    value = polar(p${b});`);
+    cmPolar.push(`uKind == ${9 + b} ? p${b}`);
+  }
+  const cmPick = cmPolar.join(" : ") + ` : p0`;
+  const radiusLines = posNames.map((p, b) => `    float r${b} = length(${p});`).join("\n");
+  const cmRadiusLines = posNames.map((p, b) => `    float r${b} = length(${p} - c);`).join("\n");
+  const farthestChain = (prefix) => {
+    const lines = [`    value = r0;`];
+    for (let b = 1; b < count; b++) {
+      const tests = [];
+      for (let k = 0; k < count; k++) if (k !== b) tests.push(`r${b} >= r${k}`);
+      const kw = b === 1 ? "if" : "else if";
+      lines.push(`    ${kw} (${tests.join(" && ")}) value = r${b};`);
+    }
+    return lines.join("\n");
+  };
+
+  const pi = Math.PI;
+  const periodFn = count === 2 ? `
+float pairVeff(float s, float l2, float mu, float alpha, float eps2) {
+  float s2 = s * s;
+  float cent = l2 == 0.0 ? 0.0 : l2 / (2.0 * mu * s2);
+  return cent - alpha / sqrt(s2 + eps2);
+}
+
+float pairPeriod(vec2 p0, vec2 v0, vec2 p1, vec2 v1, float G, float softening, float mass) {
+  vec2 dr = p1 - p0;
+  vec2 dv = v1 - v0;
+  float r2 = dot(dr, dr);
+  float r = sqrt(r2);
+  float mu = mass * 0.5;
+  float alpha = G * mass * mass;
+  if (!(alpha > 0.0) || !(mu > 0.0) || !(r > 0.0)) return 1.0e20;
+  float eps2 = softening * softening;
+  float E = 0.5 * mu * dot(dv, dv) - alpha / sqrt(r2 + eps2);
+  if (!(E < 0.0)) return 1.0e20;
+  float L = mu * (dr.x * dv.y - dr.y * dv.x);
+  float l2 = L * L;
+  float here = pairVeff(r, l2, mu, alpha, eps2);
+  float lo = r;
+  float hi = r;
+  if (!(here >= E)) {
+    bool found = false;
+    for (int i = 0; i < ${PERIOD_BISECT}; i++) {
+      hi *= 2.0;
+      if (pairVeff(hi, l2, mu, alpha, eps2) >= E) {
+        found = true;
+        break;
+      }
+      if (!(hi < ${PERIOD_HI_CAP}.0)) break;
+    }
+    if (!found) return 1.0e20;
+    for (int i = 0; i < ${PERIOD_BISECT}; i++) {
+      float mid = 0.5 * (lo + hi);
+      if (pairVeff(mid, l2, mu, alpha, eps2) < E) lo = mid;
+      else hi = mid;
+    }
+  }
+  float rout = 0.5 * (lo + hi);
+  float rin = 0.0;
+  if (l2 > 0.0) {
+    float a = 0.0;
+    float b = r;
+    for (int i = 0; i < ${PERIOD_BISECT}; i++) {
+      float mid = 0.5 * (a + b);
+      if (!(pairVeff(mid, l2, mu, alpha, eps2) < E)) a = mid;
+      else b = mid;
+    }
+    rin = 0.5 * (a + b);
+  }
+  float width = rout - rin;
+  if (!(width > ${PERIOD_CIRCULAR} * max(rout, 1.0))) {
+    float d2 = r2 + eps2;
+    float d = sqrt(d2);
+    float aRel = (2.0 * G * mass * r) / (d2 * d);
+    if (!(aRel > 0.0)) return 1.0e20;
+    return ${2 * pi} * sqrt(r / aRel);
+  }
+  float coef = sqrt(2.0 / mu);
+  float sum = 0.0;
+  for (int k = 0; k < ${PERIOD_QUAD}; k++) {
+    float th = (float(k) + 0.5) * ${pi} / ${PERIOD_QUAD}.0;
+    float s = (rin + rout) * 0.5 + (rout - rin) * 0.5 * cos(th);
+    float slack = E - pairVeff(s, l2, mu, alpha, eps2);
+    if (!(slack > 0.0)) continue;
+    sum += sin(th) / (coef * sqrt(slack));
+  }
+  float T = width * (${pi} / ${PERIOD_QUAD}.0) * sum;
+  if (!(T > 0.0)) return 1.0e20;
+  return T;
+}
+` : "";
+
+  const periodBranch = count === 2 ? `  } else if (uKind == 12) {
+    vec4 s0 = texelFetch(uB0, t, 0);
+    vec4 s1 = texelFetch(uB1, t, 0);
+    value = pairPeriod(s0.xy, s0.zw, s1.xy, s1.zw, param(${gIndex}), param(${eIndex}), uMass);
+` : "";
+
+  const metricFrag = `${prelude}
+${samplers.join("\n")}
 uniform int uKind;
 uniform float uTime;
-layout(location = 0) out vec4 outValue;
+${count === 2 ? "uniform float uMass;\n" : ""}layout(location = 0) out vec4 outValue;
+${periodFn}
 
 float polar(vec2 p) {
   if (p.x == 0.0 && p.y == 0.0) return 1.0e20;
@@ -227,59 +359,139 @@ float polar(vec2 p) {
 
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
-  vec2 p0 = texelFetch(uB0, t, 0).xy;
-  vec2 p1 = texelFetch(uB1, t, 0).xy;
-  vec2 p2 = texelFetch(uB2, t, 0).xy;
+${posFetch.join("\n")}
   float value = 0.0;
   if (uKind == 0) {
-    float v1 = param(0);
-    float v2 = param(1);
-    float v3 = param(2);
-    float a1 = param(3);
-    float a2 = param(4);
-    float a3 = param(5);
-    vec2 momentum = vec2(
-      v1 * cos(a1) + v2 * cos(a2) + v3 * cos(a3),
-      v1 * sin(a1) + v2 * sin(a2) + v3 * sin(a3)
-    );
-    value = length(momentum) / 3.0 * uTime;
-  } else if (uKind == 5) {
-    value = polar(p0);
-  } else if (uKind == 6) {
-    value = polar(p1);
-  } else if (uKind == 7) {
-    value = polar(p2);
-  } else if (uKind == 9 || uKind == 10 || uKind == 11) {
-    vec2 c = (p0 + p1 + p2) / 3.0;
-    vec2 p = uKind == 10 ? p1 : uKind == 11 ? p2 : p0;
+${velLoads.join("\n")}
+    vec2 momentum = vec2(${vx}, ${vy});
+    value = length(momentum) / ${count}.0 * uTime;
+${polarKinds.join("\n")}
+  } else if (uKind == 9${count > 1 ? ` || ${Array.from({ length: count - 1 }, (_, i) => `uKind == ${10 + i}`).join(" || ")}` : ""}) {
+    vec2 c = (${sumPos}) / ${count}.0;
+    vec2 p = ${cmPick};
     value = polar(p - c);
   } else if (uKind == 1) {
-    value = sqrt((dot(p0, p0) + dot(p1, p1) + dot(p2, p2)) / 3.0);
+    value = sqrt((${dotSum}) / ${count}.0);
   } else if (uKind == 3) {
-    vec2 c = (p0 + p1 + p2) / 3.0;
-    vec2 d0 = p0 - c;
-    vec2 d1 = p1 - c;
-    vec2 d2 = p2 - c;
-    value = sqrt((dot(d0, d0) + dot(d1, d1) + dot(d2, d2)) / 3.0);
+    vec2 c = (${sumPos}) / ${count}.0;
+    ${posNames.map((p, b) => `vec2 d${b} = ${p} - c;`).join("\n    ")}
+    value = sqrt((${posNames.map((_, b) => `dot(d${b}, d${b})`).join(" + ")}) / ${count}.0);
   } else if (uKind == 8) {
-    vec2 c = (p0 + p1 + p2) / 3.0;
-    float r0 = length(p0 - c);
-    float r1 = length(p1 - c);
-    float r2 = length(p2 - c);
-    value = r0;
-    if (r1 >= r0 && r1 >= r2) value = r1;
-    else if (r2 >= r0 && r2 >= r1) value = r2;
-  } else {
-    float r0 = length(p0);
-    float r1 = length(p1);
-    float r2 = length(p2);
-    value = r0;
-    if (r1 >= r0 && r1 >= r2) value = r1;
-    else if (r2 >= r0 && r2 >= r1) value = r2;
+    vec2 c = (${sumPos}) / ${count}.0;
+${cmRadiusLines}
+${farthestChain()}
+${periodBranch}  } else {
+${radiusLines}
+${farthestChain()}
   }
   outValue = vec4(value, 0.0, 0.0, 1.0);
 }
 `;
+
+  const farArgs = posNames.map((p) => `vec2 ${p}`).join(", ");
+  const farBody = [];
+  farBody.push(...posNames.map((p, b) => `  float r${b} = length(${p});`));
+  for (let b = 1; b < count; b++) {
+    const tests = [];
+    for (let k = 0; k < count; k++) if (k !== b) tests.push(`r${b} >= r${k}`);
+    const kw = b === 1 ? "if" : "if";
+    // Sequential returns match the CPU: the first body from 1 that is >= all wins.
+    farBody.push(`  if (${tests.join(" && ")}) return ${b};`);
+  }
+  farBody.push(`  return 0;`);
+  const missingOrigin = [];
+  const missingCm = [];
+  for (let b = 0; b < count; b++) {
+    missingOrigin.push(`  if (uKind == ${5 + b} && p${b}.x == 0.0 && p${b}.y == 0.0) missing = true;`);
+    missingCm.push(`  if (uKind == ${9 + b} && p${b}.x == cmPos.x && p${b}.y == cmPos.y) missing = true;`);
+  }
+  let anchorGlsl = `${anchors[0]}`;
+  for (let i = anchors.length - 1; i >= 1; i--) {
+    anchorGlsl = `which == ${i} ? ${anchors[i]} : ${anchorGlsl}`;
+  }
+
+  const colorFrag = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+${samplers.join("\n")}
+uniform sampler2D uMetric;
+uniform sampler2D uLut;
+uniform int uKind;
+uniform int uLog;
+uniform float uLo;
+uniform float uHi;
+out vec4 frag;
+
+int farthest(${farArgs}) {
+${farBody.join("\n")}
+}
+
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  float value = texelFetch(uMetric, t, 0).r;
+${posFetch.join("\n")}
+  bool missing = value != value || abs(value) > 1.0e19;
+${missingOrigin.join("\n")}
+  vec2 cmPos = (${sumPos}) / ${count}.0;
+${missingCm.join("\n")}
+  if (missing) {
+    frag = vec4(12.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0, 1.0);
+    return;
+  }
+  float span = uHi - uLo;
+  float unit = span != 0.0 ? (value - uLo) / span : 0.0;
+  if (uLog == 1) {
+    float a = log(1.0 + max(0.0, value - uLo));
+    float b = log(1.0 + max(0.0, uHi - uLo));
+    unit = b > 0.0 ? a / b : 0.0;
+  }
+  unit = clamp(unit, 0.0, 1.0);
+  if (uKind == 4 || uKind == 8) {
+    vec2 cm = (${sumPos}) / ${count}.0;
+    int which = uKind == 8 ? farthest(${posNames.map((p) => `${p} - cm`).join(", ")}) : farthest(${posNames.join(", ")});
+    float anchor = ${anchorGlsl};
+    int idx = int(floor(anchor * 255.0));
+    vec3 col = texelFetch(uLut, ivec2(idx, 0), 0).rgb * 255.0;
+    float s = 0.18 + 0.82 * unit;
+    frag = vec4(floor(col * s) / 255.0, 1.0);
+    return;
+  }
+  int idx = int(floor(unit * 255.0));
+  frag = vec4(texelFetch(uLut, ivec2(idx, 0), 0).rgb, 1.0);
+}
+`;
+
+  let packPick = `texelFetch(uB${count - 1}, uTexel, 0)`;
+  for (let b = count - 2; b >= 0; b--) {
+    packPick = `which == ${b} ? texelFetch(uB${b}, uTexel, 0) : ${packPick}`;
+  }
+  const packStateFrag = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+
+${samplers.join("\n")}
+uniform ivec2 uTexel;
+out vec4 frag;
+
+void main() {
+  int which = int(gl_FragCoord.x);
+  vec4 b = ${packPick};
+  frag = b;
+}
+`;
+
+  return { resetFrag, stepFrag, metricFrag, colorFrag, packStateFrag, paramCount: nParam };
+}
+
+const trio = planarShaders(3);
+export const resetFrag = trio.resetFrag;
+export const stepFrag = trio.stepFrag;
+export const metricFrag = trio.metricFrag;
+export const colorFrag = trio.colorFrag;
+export const packStateFrag = trio.packStateFrag;
 
 export const reduceFrag = `#version 300 es
 precision highp float;
@@ -315,93 +527,6 @@ void main() {
     }
   }
   frag = any ? vec4(lo, hi, 0.0, 1.0) : vec4(1.0e30, -1.0e30, 0.0, 1.0);
-}
-`;
-
-export const colorFrag = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-
-uniform sampler2D uB0;
-uniform sampler2D uB1;
-uniform sampler2D uB2;
-uniform sampler2D uMetric;
-uniform sampler2D uLut;
-uniform int uKind;
-uniform int uLog;
-uniform float uLo;
-uniform float uHi;
-out vec4 frag;
-
-int farthest(vec2 p0, vec2 p1, vec2 p2) {
-  float r0 = length(p0);
-  float r1 = length(p1);
-  float r2 = length(p2);
-  if (r1 >= r0 && r1 >= r2) return 1;
-  if (r2 >= r0 && r2 >= r1) return 2;
-  return 0;
-}
-
-void main() {
-  ivec2 t = ivec2(gl_FragCoord.xy);
-  float value = texelFetch(uMetric, t, 0).r;
-  vec2 p0 = texelFetch(uB0, t, 0).xy;
-  vec2 p1 = texelFetch(uB1, t, 0).xy;
-  vec2 p2 = texelFetch(uB2, t, 0).xy;
-  bool missing = value != value || abs(value) > 1.0e19;
-  if (uKind == 5 && p0.x == 0.0 && p0.y == 0.0) missing = true;
-  if (uKind == 6 && p1.x == 0.0 && p1.y == 0.0) missing = true;
-  if (uKind == 7 && p2.x == 0.0 && p2.y == 0.0) missing = true;
-  vec2 cmPos = (p0 + p1 + p2) / 3.0;
-  if (uKind == 9 && p0.x == cmPos.x && p0.y == cmPos.y) missing = true;
-  if (uKind == 10 && p1.x == cmPos.x && p1.y == cmPos.y) missing = true;
-  if (uKind == 11 && p2.x == cmPos.x && p2.y == cmPos.y) missing = true;
-  if (missing) {
-    frag = vec4(12.0 / 255.0, 13.0 / 255.0, 16.0 / 255.0, 1.0);
-    return;
-  }
-  float span = uHi - uLo;
-  float unit = span != 0.0 ? (value - uLo) / span : 0.0;
-  if (uLog == 1) {
-    float a = log(1.0 + max(0.0, value - uLo));
-    float b = log(1.0 + max(0.0, uHi - uLo));
-    unit = b > 0.0 ? a / b : 0.0;
-  }
-  unit = clamp(unit, 0.0, 1.0);
-  if (uKind == 4 || uKind == 8) {
-    vec2 cm = (p0 + p1 + p2) / 3.0;
-    int which = uKind == 8 ? farthest(p0 - cm, p1 - cm, p2 - cm) : farthest(p0, p1, p2);
-    // BASIN_ANCHORS in colormaps.js: left 0.12, middle 0.50, right 0.88.
-    float anchor = which == 1 ? 0.5 : which == 2 ? 0.88 : 0.12;
-    int idx = int(floor(anchor * 255.0));
-    vec3 col = texelFetch(uLut, ivec2(idx, 0), 0).rgb * 255.0;
-    float s = 0.18 + 0.82 * unit;
-    frag = vec4(floor(col * s) / 255.0, 1.0);
-    return;
-  }
-  int idx = int(floor(unit * 255.0));
-  frag = vec4(texelFetch(uLut, ivec2(idx, 0), 0).rgb, 1.0);
-}
-`;
-
-export const packStateFrag = `#version 300 es
-precision highp float;
-precision highp int;
-precision highp sampler2D;
-
-uniform sampler2D uB0;
-uniform sampler2D uB1;
-uniform sampler2D uB2;
-uniform ivec2 uTexel;
-out vec4 frag;
-
-void main() {
-  int which = int(gl_FragCoord.x);
-  vec4 b = which == 0 ? texelFetch(uB0, uTexel, 0)
-    : which == 1 ? texelFetch(uB1, uTexel, 0)
-    : texelFetch(uB2, uTexel, 0);
-  frag = b;
 }
 `;
 

@@ -12,7 +12,7 @@ The rest of this README is AI-generated. (wow, what a sentence!)
 
 # Gravity Fractal
 
-A live map of gravitational universes. The [3-body plane](index.html) varies two initial values of a planar triple. The [N-body cloud](nbody.html) varies two numbers that build a three-dimensional cloud.
+A live map of gravitational universes. The [2-body plane](twobody.html) and the [3-body plane](index.html) vary two initial values of a planar pair or triple. The [N-body cloud](nbody.html) varies two numbers that build a three-dimensional cloud.
 
 Every pixel is its own Newtonian 3-body problem. All of them start as three equal masses. Two of the initial values are the axes of the image — a position, a speed, a heading, G, or the softening — and the other twelve are one number for every system. The whole ensemble is integrated in lockstep; the picture is the snapshot of every system at the current time.
 
@@ -49,6 +49,10 @@ Switch the **Color by** control to see the chaotic structure:
 - **Body 1 / 2 / 3 polar θ** — direction of that mass from the origin, `atan2(y, x)`, painted from −180° to 180°. Body 1 is the left mass, body 2 the middle, body 3 the right. These are position angles. They share a name with the velocity angles on the axes and are a different quantity. A body on the origin has no angle and is left dark.
 - **Body 1 / 2 / 3 polar θ about CM** — the same direction measured from that system's center of mass, `atan2(y − y_cm, x − x_cm)`, painted from −180° to 180°. A body on the center of mass has no angle and is left dark.
 
+## 2-body plane
+
+[twobody.html](twobody.html) is the same plane with two equal masses. The default places are (−1, 0) and (1, 0), and both speeds are 0.7, so the center-of-mass picture is still a family of diagonals: `|R_cm|(t) = V |cos((α₁ − α₂) / 2)| t`. The default axes are body 1’s heading across and body 2’s heading up. Body 1 is the left mass and body 2 the right. There is no middle body and no third polar angle. `?adaptive=1` turns dynamic timestep computation on, the same as the 3-body page. **Period** colors by the time for the separation to repeat under the same softened force; an unbound pair, or a pair with G ≤ 0, stays dark, and the scale is logarithmic.
+
 ## N-body cloud
 
 [nbody.html](nbody.html) places N masses in a ball and integrates them in 3D. The seed is one integer for the whole image. Each system restarts from that seed, so two pixels with the same parameters are the same cloud, and an axis changes only that number. Any two of the other seven numbers are the axes: body count, mass mean, mass standard deviation, cloud radius, speed mean, speed standard deviation, and spin about z. A negative mass or speed is drawn again.
@@ -70,7 +74,7 @@ Any static file server works. From this directory:
 python3 -m http.server 8765
 ```
 
-Then open [http://localhost:8765](http://localhost:8765) for the 3-body plane, or [http://localhost:8765/nbody.html](http://localhost:8765/nbody.html) for the N-body cloud.
+Then open [http://localhost:8765](http://localhost:8765) for the 3-body plane, [http://localhost:8765/twobody.html](http://localhost:8765/twobody.html) for the 2-body plane, or [http://localhost:8765/nbody.html](http://localhost:8765/nbody.html) for the N-body cloud.
 
 Physics checks (no browser):
 

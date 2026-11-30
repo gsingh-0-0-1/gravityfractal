@@ -9,6 +9,7 @@ import {
   cmDistance,
   defaultParams,
   normalizeParams,
+  pairCmDistance,
   paramValue,
 } from "./ensemble.js";
 
@@ -178,6 +179,12 @@ export class EnsemblePool {
   }
 
   anglesAt(i, j) {
+    if (this.params && this.params.bodies === 2) {
+      return {
+        theta: this.valueAt("a1", i, j),
+        phi: this.valueAt("a2", i, j),
+      };
+    }
     return {
       theta: this.valueAt("a2", i, j),
       phi: this.valueAt("a3", i, j),
@@ -185,6 +192,8 @@ export class EnsemblePool {
   }
 
   analyticCmDistance(i, j, time = this.time) {
-    return cmDistance(this.params || defaultParams(), i, j, time);
+    const params = this.params || defaultParams();
+    if (params.bodies === 2) return pairCmDistance(params, i, j, time);
+    return cmDistance(params, i, j, time);
   }
 }

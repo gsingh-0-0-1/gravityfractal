@@ -1,4 +1,4 @@
-import { ThreeBody } from "./ensemble.js";
+import { PairBody, ThreeBody } from "./ensemble.js";
 
 const BODY_FILL = ["#f2c478", "#7ec4c4", "#d67a94"];
 const BODY_GLOW = ["#f2c47866", "#7ec4c466", "#d67a9466"];
@@ -42,11 +42,12 @@ export function viewScale(fitSpan, worldRadius, userZoom) {
 }
 
 export class OrbitPreview {
-  constructor(canvas) {
+  constructor(canvas, bodyCount = 3) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
-    this.system = new ThreeBody();
-    this.trails = [[], [], []];
+    this.bodyCount = bodyCount === 2 ? 2 : 3;
+    this.system = this.bodyCount === 2 ? new PairBody() : new ThreeBody();
+    this.trails = Array.from({ length: this.bodyCount }, () => []);
     this.scale = 4;
     this.targetScale = 4;
     this.followCm = false;
@@ -141,7 +142,7 @@ export class OrbitPreview {
     sys.theta = snapshot.theta;
     sys.phi = snapshot.phi;
     sys.time = snapshot.time;
-    for (let b = 0; b < 3; b++) {
+    for (let b = 0; b < this.bodyCount; b++) {
       const body = snapshot.bodies[b];
       sys.px[b] = body.x;
       sys.py[b] = body.y;
@@ -152,7 +153,7 @@ export class OrbitPreview {
   }
 
   _begin() {
-    this.trails = [[], [], []];
+    this.trails = Array.from({ length: this.bodyCount }, () => []);
     this.scale = 4;
     this.targetScale = 4;
     this.resetView();
@@ -168,7 +169,7 @@ export class OrbitPreview {
 
   _pushTrails() {
     const { px, py } = this.system;
-    for (let b = 0; b < 3; b++) {
+    for (let b = 0; b < this.bodyCount; b++) {
       const trail = this.trails[b];
       trail.push(px[b], py[b]);
       if (trail.length > TRAIL_MAX * 2) {
@@ -181,7 +182,7 @@ export class OrbitPreview {
     const cam = this.followCm ? this.system.cm() : this.origin;
     const { px, py } = this.system;
     let extent = 0.5;
-    for (let b = 0; b < 3; b++) {
+    for (let b = 0; b < this.bodyCount; b++) {
       extent = Math.max(extent, Math.hypot(px[b] - cam.x, py[b] - cam.y));
     }
     this.targetScale = Math.max(3.2, extent * 1.25);
@@ -213,7 +214,7 @@ export class OrbitPreview {
       return;
     }
 
-    for (let b = 0; b < 3; b++) {
+    for (let b = 0; b < this.bodyCount; b++) {
       this._trail(ctx, this.trails[b], worldToPx, BODY_FILL[b]);
     }
 
@@ -231,7 +232,7 @@ export class OrbitPreview {
     ctx.stroke();
     ctx.restore();
 
-    for (let b = 0; b < 3; b++) {
+    for (let b = 0; b < this.bodyCount; b++) {
       const at = worldToPx(this.system.px[b], this.system.py[b]);
       const r = 4.2 * this.dpr;
       const glow = ctx.createRadialGradient(at[0], at[1], 0, at[0], at[1], r * 4);

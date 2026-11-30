@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Gravity fractals: a planar 3-body plane and a 3D N-body cloud",
+  "description": "Gravity fractals: a planar 2-body plane, a planar 3-body plane, and a 3D N-body cloud",
   "scripts": {
     "start": "python3 -m http.server 8765",
-    "test": "node tests/physics.test.js && node tests/colormaps.test.js && node tests/nbody.test.js && node tests/preview-camera.test.js && node tests/plane-view.test.js"
+    "test": "node tests/physics.test.js && node tests/twobody.test.js && node tests/colormaps.test.js && node tests/nbody.test.js && node tests/preview-camera.test.js && node tests/plane-view.test.js"
   }
 }

@@ -1,58 +1,93 @@
-import { MAX_N, MIN_N, PARAM_IDS, defaultParams } from "./ensemble.js";
+import { MAX_N, MIN_N, PARAM_IDS, PAIR_PARAM_IDS, defaultParams, pairParams } from "./ensemble.js";
 import { COLORMAP_NAMES, paintMetric, paintBar, paintBasinBar } from "./colormaps.js";
 import { PlaneView, axisTickValues } from "./plane-view.js";
 import { OrbitPreview } from "./preview.js";
 import { EnsemblePool } from "./pool.js";
 import { tryCreateGpuEnsemble } from "./gpu-ensemble.js";
 
-const PARAMS = [
-  { id: "x1", digits: 2, angle: false },
-  { id: "y1", digits: 2, angle: false },
-  { id: "x2", digits: 2, angle: false },
-  { id: "y2", digits: 2, angle: false },
-  { id: "x3", digits: 2, angle: false },
-  { id: "y3", digits: 2, angle: false },
-  { id: "v1", digits: 2, angle: false },
-  { id: "v2", digits: 2, angle: false },
-  { id: "v3", digits: 2, angle: false },
-  { id: "a1", digits: 1, angle: true },
-  { id: "a2", digits: 1, angle: true },
-  { id: "a3", digits: 1, angle: true },
-  { id: "G", digits: 2, angle: false },
-  { id: "softening", digits: 3, angle: false },
-];
+const PAIR = document.documentElement.dataset.sim === "twobody";
+const BODY_COUNT = PAIR ? 2 : 3;
+const ACTIVE_IDS = PAIR ? PAIR_PARAM_IDS : PARAM_IDS;
+const PAIR_BASIN_ANCHORS = [0.12, 0.88];
+const PLACES = PAIR ? ["left", "right"] : ["left", "middle", "right"];
 
-const SYMBOL = {
-  x1: "x₁",
-  y1: "y₁",
-  x2: "x₂",
-  y2: "y₂",
-  x3: "x₃",
-  y3: "y₃",
-  v1: "|v₁|",
-  v2: "|v₂|",
-  v3: "|v₃|",
-  a1: "θ₁",
-  a2: "θ₂",
-  a3: "θ₃",
-  G: "G",
-  softening: "ε",
-};
+function pageDefaults() {
+  return PAIR ? pairParams() : defaultParams();
+}
 
-const METRICS = [
-  { id: "cm", label: "Center of mass |R|", scale: "linear" },
-  { id: "rms", label: "RMS distance from origin", scale: "log" },
-  { id: "max", label: "Farthest body from origin", scale: "log" },
-  { id: "spread", label: "Spread about CM", scale: "log" },
-  { id: "basin", label: "Escape basin (from origin)", scale: "log" },
-  { id: "basinCm", label: "Escape basin (from CM)", scale: "log" },
-  { id: "theta1", label: "Body 1 polar θ (left)", scale: "linear", angular: true },
-  { id: "theta2", label: "Body 2 polar θ (middle)", scale: "linear", angular: true },
-  { id: "theta3", label: "Body 3 polar θ (right)", scale: "linear", angular: true },
-  { id: "theta1cm", label: "Body 1 polar θ about CM (left)", scale: "linear", angular: true, about: "cm" },
-  { id: "theta2cm", label: "Body 2 polar θ about CM (middle)", scale: "linear", angular: true, about: "cm" },
-  { id: "theta3cm", label: "Body 3 polar θ about CM (right)", scale: "linear", angular: true, about: "cm" },
-];
+function planarRows(count) {
+  const rows = [];
+  for (let b = 1; b <= count; b++) {
+    rows.push(
+      { id: `x${b}`, digits: 2, angle: false, label: `Body ${b} x` },
+      { id: `y${b}`, digits: 2, angle: false, label: `Body ${b} y` },
+    );
+  }
+  for (let b = 1; b <= count; b++) {
+    rows.push({ id: `v${b}`, digits: 2, angle: false, label: `Body ${b} speed` });
+  }
+  for (let b = 1; b <= count; b++) {
+    rows.push({ id: `a${b}`, digits: 1, angle: true, label: `Body ${b} heading` });
+  }
+  rows.push(
+    { id: "G", digits: 2, angle: false, label: "G" },
+    { id: "softening", digits: 3, angle: false, label: "Softening ε" },
+  );
+  return rows;
+}
+
+const PARAMS = planarRows(BODY_COUNT);
+
+const SUB = ["₀", "₁", "₂", "₃"];
+
+function symbolFor(id) {
+  if (id === "G") return "G";
+  if (id === "softening") return "ε";
+  const kind = id[0];
+  const mark = SUB[id[1]] || "";
+  if (kind === "v") return `|v${mark}|`;
+  if (kind === "a") return `θ${mark}`;
+  return `${kind}${mark}`;
+}
+
+const SYMBOL = {};
+for (const spec of PARAMS) SYMBOL[spec.id] = symbolFor(spec.id);
+
+function metricList(count) {
+  const list = [
+    { id: "cm", label: "Center of mass |R|", scale: "linear" },
+    { id: "rms", label: "RMS distance from origin", scale: "log" },
+    { id: "max", label: "Farthest body from origin", scale: "log" },
+    { id: "spread", label: "Spread about CM", scale: "log" },
+  ];
+  if (count === 2) {
+    list.push({ id: "period", label: "Period", scale: "log" });
+  }
+  list.push(
+    { id: "basin", label: "Escape basin (from origin)", scale: "log" },
+    { id: "basinCm", label: "Escape basin (from CM)", scale: "log" },
+  );
+  for (let b = 1; b <= count; b++) {
+    list.push({
+      id: `theta${b}`,
+      label: `Body ${b} polar θ (${PLACES[b - 1]})`,
+      scale: "linear",
+      angular: true,
+    });
+  }
+  for (let b = 1; b <= count; b++) {
+    list.push({
+      id: `theta${b}cm`,
+      label: `Body ${b} polar θ about CM (${PLACES[b - 1]})`,
+      scale: "linear",
+      angular: true,
+      about: "cm",
+    });
+  }
+  return list;
+}
+
+const METRICS = metricList(BODY_COUNT);
 
 const $ = (id) => document.getElementById(id);
 
@@ -94,8 +129,8 @@ const state = {
   lastTs: 0,
 };
 
-const preview = new OrbitPreview(els.preview);
-const pool = tryCreateGpuEnsemble(els.fractal) || new EnsemblePool();
+const preview = new OrbitPreview(els.preview, BODY_COUNT);
+const pool = (PAIR ? tryCreateGpuEnsemble(els.fractal, 2) : tryCreateGpuEnsemble(els.fractal)) || new EnsemblePool();
 let plane = null;
 let frameImage = null;
 let frameCtx = null;
@@ -321,12 +356,13 @@ function syncAxisTicks() {
 
 function readParams() {
   const draft = resolutionDraft();
-  const fallback = pool.params ? pool.params.n : defaultParams().n;
+  const fallback = pool.params ? pool.params.n : pageDefaults().n;
   const n = draft != null && draft > 0 ? draft : fallback;
   const fixed = {};
   const range = {};
-  let axisX = "a2";
-  let axisY = "a3";
+  const defaults = pageDefaults();
+  let axisX = defaults.axisX;
+  let axisY = defaults.axisY;
   for (const spec of PARAMS) {
     const role = roleOf(spec.id);
     fixed[spec.id] = toSim(spec, +$(spec.id).value);
@@ -337,8 +373,8 @@ function readParams() {
     if (role === "x") axisX = spec.id;
     if (role === "y") axisY = spec.id;
   }
-  return {
-    ...defaultParams(),
+  const next = {
+    ...defaults,
     n,
     speed: fixed.v2,
     G: fixed.G,
@@ -348,6 +384,8 @@ function readParams() {
     fixed,
     range,
   };
+  if (PAIR) next.bodies = 2;
+  return next;
 }
 
 function formatAxisValue(id, value) {
@@ -430,7 +468,7 @@ function bind() {
   const commitResolution = () => {
     const draft = resolutionDraft();
     if (draft == null || draft <= 0) {
-      els.resolution.value = String(pool.params ? pool.params.n : defaultParams().n);
+      els.resolution.value = String(pool.params ? pool.params.n : pageDefaults().n);
       syncResolutionCount();
       return;
     }
@@ -552,7 +590,7 @@ function selectCell(i, j) {
 }
 
 function sizeCanvases() {
-  const n = pool.params ? pool.params.n : defaultParams().n;
+  const n = pool.params ? pool.params.n : pageDefaults().n;
   if (!pool.paintsOnGpu && (els.fractal.width !== n || els.fractal.height !== n)) {
     els.fractal.width = n;
     els.fractal.height = n;
@@ -597,6 +635,7 @@ function paintResult(result) {
     colormap: state.colormap,
     scale: info.scale,
     basin: pool.basin,
+    anchors: PAIR ? PAIR_BASIN_ANCHORS : undefined,
   });
   frameCtx.putImageData(frameImage, 0, 0);
   if (result.kind !== state.metric) return;
@@ -623,7 +662,7 @@ function drawColorbar() {
   const w = els.colorbar.width;
   const h = els.colorbar.height;
   if (state.metric === "basin" || state.metric === "basinCm") {
-    paintBasinBar(ctx, w, h, state.colormap);
+    paintBasinBar(ctx, w, h, state.colormap, PAIR ? PAIR_BASIN_ANCHORS : undefined);
     return;
   }
   paintBar(ctx, w, h, state.colormap);
@@ -635,7 +674,7 @@ function drawOverlay() {
   const w = els.overlay.width;
   const h = els.overlay.height;
   ctx.clearRect(0, 0, w, h);
-  const n = pool.params ? pool.params.n : defaultParams().n;
+  const n = pool.params ? pool.params.n : pageDefaults().n;
   const mark = (cell, color, line) => {
     if (!cell || !plane) return;
     const rect = plane.markRect(n, cell.i, cell.j, w, h);
@@ -862,7 +901,7 @@ function frame(ts) {
 
 function applyQuery() {
   const q = new URLSearchParams(location.search);
-  const known = (id) => PARAM_IDS.includes(id);
+  const known = (id) => ACTIVE_IDS.includes(id);
   const x = q.get("x");
   const y = q.get("y");
   const xOk = known(x);
@@ -897,7 +936,116 @@ function applyQuery() {
   return seek > 0 ? Math.min(20000, seek | 0) : 0;
 }
 
+function sliderDefaults(spec) {
+  const base = pageDefaults();
+  const range = base.range[spec.id];
+  const value = base.fixed[spec.id];
+  if (spec.angle) {
+    return {
+      min: (range.min * 180) / Math.PI,
+      max: (range.max * 180) / Math.PI,
+      value: (value * 180) / Math.PI,
+      step: 1,
+    };
+  }
+  return {
+    min: range.min,
+    max: range.max,
+    value,
+    step: spec.id === "softening" ? 0.005 : 0.01,
+  };
+}
+
+function axisAria(spec) {
+  if (spec.id === "G") return "G";
+  if (spec.id === "softening") return "Softening";
+  return spec.label;
+}
+
+function buildParamFields() {
+  const root = $("param-fields");
+  if (!root) return;
+  root.replaceChildren();
+  const base = pageDefaults();
+  for (const spec of PARAMS) {
+    const bounds = sliderDefaults(spec);
+    const role = spec.id === base.axisX ? "x" : spec.id === base.axisY ? "y" : "fixed";
+    const name = axisAria(spec);
+    const shown = role === "x"
+      ? "horizontal"
+      : role === "y"
+        ? "vertical"
+        : spec.angle
+          ? `${Number(bounds.value).toFixed(1)}°`
+          : formatSliderValue(bounds.value, bounds.step, spec.digits);
+
+    const field = document.createElement("div");
+    field.className = "field";
+    field.dataset.param = spec.id;
+
+    const head = document.createElement("div");
+    head.className = "param-head";
+    const label = document.createElement("label");
+    label.htmlFor = spec.id;
+    label.append(document.createTextNode(`${spec.label} `));
+    const em = document.createElement("em");
+    em.id = `${spec.id}-val`;
+    em.textContent = shown;
+    label.append(em);
+
+    const select = document.createElement("select");
+    select.id = `${spec.id}-axis`;
+    select.setAttribute("aria-label", `${name} axis`);
+    for (const [value, text] of [["fixed", "Fixed"], ["x", "Horizontal"], ["y", "Vertical"]]) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = text;
+      if (value === role) opt.selected = true;
+      select.append(opt);
+    }
+    head.append(label, select);
+
+    const row = document.createElement("div");
+    row.className = "slider-row";
+    const minInput = document.createElement("input");
+    minInput.id = `${spec.id}-min`;
+    minInput.className = "bound";
+    minInput.type = "text";
+    minInput.inputMode = "decimal";
+    minInput.value = formatLimit(bounds.min);
+    minInput.autocomplete = "off";
+    minInput.spellcheck = false;
+    minInput.setAttribute("aria-label", `${name} minimum`);
+
+    const slider = document.createElement("input");
+    slider.id = spec.id;
+    slider.type = "range";
+    slider.min = String(bounds.min);
+    slider.max = String(bounds.max);
+    slider.step = String(bounds.step);
+    slider.value = String(bounds.value);
+    if (role !== "fixed") slider.disabled = true;
+
+    const maxInput = document.createElement("input");
+    maxInput.id = `${spec.id}-max`;
+    maxInput.className = "bound";
+    maxInput.type = "text";
+    maxInput.inputMode = "decimal";
+    maxInput.value = formatLimit(bounds.max);
+    maxInput.autocomplete = "off";
+    maxInput.spellcheck = false;
+    maxInput.setAttribute("aria-label", `${name} maximum`);
+
+    row.append(minInput, slider, maxInput);
+    field.append(head, row);
+    root.append(field);
+  }
+  if ($("x-label")) $("x-label").textContent = SYMBOL[base.axisX];
+  if ($("y-label")) $("y-label").textContent = SYMBOL[base.axisY];
+}
+
 async function boot() {
+  buildParamFields();
   pool.onPaint = paintResult;
   fillSelects();
   bind();
