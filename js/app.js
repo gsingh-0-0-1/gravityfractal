@@ -6,6 +6,12 @@ import { EnsemblePool } from "./pool.js";
 import { tryCreateGpuEnsemble } from "./gpu-ensemble.js";
 
 const PARAMS = [
+  { id: "x1", digits: 2, angle: false },
+  { id: "y1", digits: 2, angle: false },
+  { id: "x2", digits: 2, angle: false },
+  { id: "y2", digits: 2, angle: false },
+  { id: "x3", digits: 2, angle: false },
+  { id: "y3", digits: 2, angle: false },
   { id: "v1", digits: 2, angle: false },
   { id: "v2", digits: 2, angle: false },
   { id: "v3", digits: 2, angle: false },
@@ -17,6 +23,12 @@ const PARAMS = [
 ];
 
 const SYMBOL = {
+  x1: "x₁",
+  y1: "y₁",
+  x2: "x₂",
+  y2: "y₂",
+  x3: "x₃",
+  y3: "y₃",
   v1: "|v₁|",
   v2: "|v₂|",
   v3: "|v₃|",
@@ -200,6 +212,14 @@ function syncResolutionCount() {
   }
   const systems = n * n;
   els.resolutionCount.textContent = `${n.toLocaleString()}² = ${systems.toLocaleString()} systems`;
+}
+
+function syncResolutionHint() {
+  const cap = activeMaxN();
+  const worker = `Without float render targets the cap stays ${MAX_N.toLocaleString()}.`;
+  els.resolution.title = pool.paintsOnGpu
+    ? `Side length from ${MIN_N} to ${cap.toLocaleString()} on the GPU. A size the GPU cannot allocate steps down. About 1.7 GB of texture state at 4,096 and about 7 GB at 8,192. ${worker}`
+    : `Side length from ${MIN_N} to ${cap.toLocaleString()}. ${worker}`;
 }
 
 function paramSpec(id) {
@@ -715,13 +735,55 @@ function exportPng() {
   composeExport(null);
 }
 
-function composeExport(pixels) {
-  const n = pool.params.n;
+function exportCanvas(n) {
   const pad = 72;
   const out = document.createElement("canvas");
-  out.width = n + pad * 2;
-  out.height = n + pad * 2;
+  const want = n + pad * 2;
+  try {
+    out.width = want;
+    out.height = want;
+  } catch (error) {
+    out.width = 0;
+    out.height = 0;
+  }
+  if (out.width === want && out.height === want) return { canvas: out, pad };
+  try {
+    out.width = n;
+    out.height = n;
+  } catch (error) {
+    return null;
+  }
+  if (out.width !== n || out.height !== n) return null;
+  return { canvas: out, pad: 0 };
+}
+
+function saveCanvas(out) {
+  const name = `gravity-fractal-t${pool.time.toFixed(2)}.png`;
+  const click = (href) => {
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = name;
+    a.click();
+  };
+  if (typeof out.toBlob === "function") {
+    out.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      click(url);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }, "image/png");
+    return;
+  }
+  click(out.toDataURL("image/png"));
+}
+
+function composeExport(pixels) {
+  const n = pool.params.n;
+  const made = exportCanvas(n);
+  if (!made) return;
+  const { canvas: out, pad } = made;
   const ctx = out.getContext("2d");
+  if (!ctx) return;
   ctx.fillStyle = "#0c0d10";
   ctx.fillRect(0, 0, out.width, out.height);
   if (pixels) {
@@ -731,29 +793,28 @@ function composeExport(pixels) {
   } else {
     ctx.drawImage(els.fractal, pad, pad);
   }
-  ctx.strokeStyle = "rgba(212,208,200,0.25)";
-  ctx.strokeRect(pad - 0.5, pad - 0.5, n + 1, n + 1);
-  ctx.fillStyle = "#d4d0c8";
-  ctx.font = "14px 'IBM Plex Sans', sans-serif";
-  const xId = pool.params.axisX;
-  const yId = pool.params.axisY;
-  ctx.fillText(`${SYMBOL[xId]} →`, pad, pad + n + 28);
-  ctx.save();
-  ctx.translate(28, pad + n);
-  ctx.rotate(-Math.PI / 2);
-  ctx.fillText(`${SYMBOL[yId]} →`, 0, 0);
-  ctx.restore();
-  ctx.font = "12px 'IBM Plex Mono', monospace";
-  ctx.fillStyle = "#7a756c";
-  ctx.fillText(
-    `t = ${pool.time.toFixed(2)}   ${SYMBOL[xId]} × ${SYMBOL[yId]}   ${metricInfo().label}`,
-    pad,
-    36,
-  );
-  const a = document.createElement("a");
-  a.href = out.toDataURL("image/png");
-  a.download = `gravity-fractal-t${pool.time.toFixed(2)}.png`;
-  a.click();
+  if (pad > 0) {
+    ctx.strokeStyle = "rgba(212,208,200,0.25)";
+    ctx.strokeRect(pad - 0.5, pad - 0.5, n + 1, n + 1);
+    ctx.fillStyle = "#d4d0c8";
+    ctx.font = "14px 'IBM Plex Sans', sans-serif";
+    const xId = pool.params.axisX;
+    const yId = pool.params.axisY;
+    ctx.fillText(`${SYMBOL[xId]} →`, pad, pad + n + 28);
+    ctx.save();
+    ctx.translate(28, pad + n);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(`${SYMBOL[yId]} →`, 0, 0);
+    ctx.restore();
+    ctx.font = "12px 'IBM Plex Mono', monospace";
+    ctx.fillStyle = "#7a756c";
+    ctx.fillText(
+      `t = ${pool.time.toFixed(2)}   ${SYMBOL[xId]} × ${SYMBOL[yId]}   ${metricInfo().label}`,
+      pad,
+      36,
+    );
+  }
+  saveCanvas(out);
 }
 
 function frame(ts) {
@@ -840,6 +901,7 @@ async function boot() {
   pool.onPaint = paintResult;
   fillSelects();
   bind();
+  syncResolutionHint();
   syncResolutionCount();
   const seek = applyQuery();
   if (pool.setColormap) pool.setColormap(state.colormap);

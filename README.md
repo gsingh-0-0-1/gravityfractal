@@ -14,17 +14,17 @@ The rest of this README is AI-generated. (wow, what a sentence!)
 
 A live map of gravitational universes. The [3-body plane](index.html) varies two initial values of a planar triple. The [N-body cloud](nbody.html) varies two numbers that build a three-dimensional cloud.
 
-Every pixel is its own Newtonian 3-body problem. All of them start with three equal masses, evenly spaced on a line. Two of the initial values are the axes of the image — a speed, a heading, G, or the softening — and the other six are one number for every system. The whole ensemble is integrated in lockstep; the picture is the snapshot of every system at the current time.
+Every pixel is its own Newtonian 3-body problem. All of them start as three equal masses. Two of the initial values are the axes of the image — a position, a speed, a heading, G, or the softening — and the other twelve are one number for every system. The whole ensemble is integrated in lockstep; the picture is the snapshot of every system at the current time.
 
 ## Initial data
 
-Bodies 1, 2, and 3 sit at `x = −L, 0, +L` with equal mass `m`. Body 1 is the left mass, body 2 the middle, body 3 the right.
+Bodies 1, 2, and 3 default to (−1, 0), (0, 0), and (1, 0), with equal mass `m`. Each x and each y can be a fixed number or one axis. Body 1 is the left mass in that default, body 2 the middle, body 3 the right.
 
 ```
 v_k = |v_k| (cos α_k, sin α_k)
 ```
 
-Each speed `|v_k|`, each heading `α_k`, `G`, and the Plummer softening `ε` can be a fixed number or one axis of the plane. The page always has one horizontal quantity and one vertical quantity. The default pair is body 2’s heading across and body 3’s heading up, both over a full turn, with body 1 at rest and bodies 2 and 3 at speed 0.7.
+Each coordinate, each speed `|v_k|`, each heading `α_k`, `G`, and the Plummer softening `ε` can be a fixed number or one axis of the plane. The page always has one horizontal quantity and one vertical quantity. The default pair is body 2’s heading across and body 3’s heading up, both over a full turn, with body 1 at rest and bodies 2 and 3 at speed 0.7.
 
 ## Color
 
@@ -85,8 +85,8 @@ npm test
 | click the plane | inspect that system's orbit |
 | space | run / pause |
 | R | reset the ensemble |
-| Resolution | grid side length, from 8 to 4,096 on the GPU (about 1.5 GB of texture state at the top); without float render targets the cap stays 2,048. The figure beside the box is its square, the number of systems |
-| Initial data | body speeds, headings, G, and softening. The menu on each row chooses Fixed, Horizontal, or Vertical. Exactly one row is each axis. A fixed row's slider is its value; an axis row's minimum and maximum are the range painted across the image. Headings are edited in degrees. `?x=v2&y=G` restores a pair |
+| Resolution | grid side length, from 8 up to the GPU texture edge, at most 16,384. A size the GPU cannot allocate steps down. Texture state is about 1.7 GB at 4,096 and about 7 GB at 8,192. Without float render targets the cap stays 2,048. The figure beside the box is its square, the number of systems |
+| Initial data | body positions, speeds, headings, G, and softening. The menu on each row chooses Fixed, Horizontal, or Vertical. Exactly one row is each axis. A fixed row's slider is its value; an axis row's minimum and maximum are the range painted across the image. Positions default to (−1, 0), (0, 0), and (1, 0), on sliders from −2 to 2. Headings are edited in degrees. `?x=v2&y=G` restores a pair |
 | Follow CM | camera rides with the selected system's barycenter |
 | Dynamic timestep computation | shorten the step while a pair is close, so a very small softening does not blow up. The time-step slider stays the longest step. `?adaptive=1` turns it on |
 

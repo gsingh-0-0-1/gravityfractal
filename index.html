@@ -22,7 +22,7 @@
           </nav>
           <h1>Gravity Fractal</h1>
           <p class="lede">
-            Three equal masses on a line. Pick any two initial values — a speed,
+            Three equal masses. Pick any two initial values — a position, a speed,
             a heading, G, or the softening — as the axes of the image. Every
             pixel is one universe, all integrated at once.
           </p>
@@ -107,11 +107,101 @@
                   autocomplete="off"
                   spellcheck="false"
                   aria-label="Resolution"
-                  title="Side length from 8 to 4,096 on the GPU, about 1.5 GB of texture state at the top. Without float render targets the cap stays 2,048. The square is how many systems run."
+                  title="Side length from 8 up to the GPU texture edge, at most 16,384. A size the GPU cannot allocate steps down. About 1.7 GB of texture state at 4,096 and about 7 GB at 8,192. Without float render targets the cap stays 2,048."
                 />
                 <span id="resolution-count">256² = 65,536 systems</span>
               </div>
             </label>
+            <div class="field" data-param="x1">
+              <div class="param-head">
+                <label for="x1">Body 1 x <em id="x1-val">-1.00</em></label>
+                <select id="x1-axis" aria-label="Body 1 x axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="x1-min" class="bound" type="text" inputmode="decimal" value="-2" autocomplete="off" spellcheck="false" aria-label="Body 1 x minimum" />
+                <input id="x1" type="range" min="-2" max="2" step="0.01" value="-1" />
+                <input id="x1-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 1 x maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="y1">
+              <div class="param-head">
+                <label for="y1">Body 1 y <em id="y1-val">0.00</em></label>
+                <select id="y1-axis" aria-label="Body 1 y axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="y1-min" class="bound" type="text" inputmode="decimal" value="-2" autocomplete="off" spellcheck="false" aria-label="Body 1 y minimum" />
+                <input id="y1" type="range" min="-2" max="2" step="0.01" value="0" />
+                <input id="y1-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 1 y maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="x2">
+              <div class="param-head">
+                <label for="x2">Body 2 x <em id="x2-val">0.00</em></label>
+                <select id="x2-axis" aria-label="Body 2 x axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="x2-min" class="bound" type="text" inputmode="decimal" value="-2" autocomplete="off" spellcheck="false" aria-label="Body 2 x minimum" />
+                <input id="x2" type="range" min="-2" max="2" step="0.01" value="0" />
+                <input id="x2-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 2 x maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="y2">
+              <div class="param-head">
+                <label for="y2">Body 2 y <em id="y2-val">0.00</em></label>
+                <select id="y2-axis" aria-label="Body 2 y axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="y2-min" class="bound" type="text" inputmode="decimal" value="-2" autocomplete="off" spellcheck="false" aria-label="Body 2 y minimum" />
+                <input id="y2" type="range" min="-2" max="2" step="0.01" value="0" />
+                <input id="y2-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 2 y maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="x3">
+              <div class="param-head">
+                <label for="x3">Body 3 x <em id="x3-val">1.00</em></label>
+                <select id="x3-axis" aria-label="Body 3 x axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="x3-min" class="bound" type="text" inputmode="decimal" value="-2" autocomplete="off" spellcheck="false" aria-label="Body 3 x minimum" />
+                <input id="x3" type="range" min="-2" max="2" step="0.01" value="1" />
+                <input id="x3-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 3 x maximum" />
+              </div>
+            </div>
+            <div class="field" data-param="y3">
+              <div class="param-head">
+                <label for="y3">Body 3 y <em id="y3-val">0.00</em></label>
+                <select id="y3-axis" aria-label="Body 3 y axis">
+                  <option value="fixed" selected>Fixed</option>
+                  <option value="x">Horizontal</option>
+                  <option value="y">Vertical</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <input id="y3-min" class="bound" type="text" inputmode="decimal" value="-2" autocomplete="off" spellcheck="false" aria-label="Body 3 y minimum" />
+                <input id="y3" type="range" min="-2" max="2" step="0.01" value="0" />
+                <input id="y3-max" class="bound" type="text" inputmode="decimal" value="2" autocomplete="off" spellcheck="false" aria-label="Body 3 y maximum" />
+              </div>
+            </div>
             <div class="field" data-param="v1">
               <div class="param-head">
                 <label for="v1">Body 1 speed <em id="v1-val">0.00</em></label>
@@ -257,6 +347,8 @@
               <select id="colormap"></select>
             </label>
             <p class="hint">
+              Each body's x and y are initial data. The default places are
+              (−1, 0), (0, 0), and (1, 0).
               Isolated gravity cannot move the barycenter except through the
               initial net momentum, so <strong>center-of-mass |R|</strong> follows
               |v₁ + v₂ + v₃| / 3 and is unchanged by G and ε.

@@ -1,4 +1,5 @@
 import { ADAPTIVE_ETA, Ensemble, ThreeBody, cmSpeed, pairStepLimit } from "../js/ensemble.js";
+import { GPU_MAX_N, allocationSizes } from "../js/gpu-ensemble.js";
 
 let failed = 0;
 let passed = 0;
@@ -592,6 +593,86 @@ console.log("dynamic timestep");
     tiny.px.every((v) => Number.isFinite(v)) && tiny.py.every((v) => Number.isFinite(v)),
     "a capped step stays finite",
   );
+}
+
+console.log("positions are initial data");
+{
+  const e = new Ensemble({ n: 4, speed: 0.7, G: 1, mass: 1, softening: 0.05 });
+  almost(e.px[0], -1, 1e-12, "body 1 starts at x = −1");
+  almost(e.py[0], 0, 1e-12, "body 1 starts at y = 0");
+  almost(e.px[1], 0, 1e-12, "body 2 starts at the origin");
+  almost(e.py[1], 0, 1e-12, "body 2 starts at y = 0");
+  almost(e.px[2], 1, 1e-12, "body 3 starts at x = 1");
+  almost(e.py[2], 0, 1e-12, "body 3 starts at y = 0");
+
+  const sweep = new Ensemble({
+    n: 8,
+    axisX: "x1",
+    axisY: "y2",
+    range: {
+      x1: { min: -2, max: 2 },
+      y2: { min: -2, max: 2 },
+    },
+    fixed: { x2: 0.25, y1: 0.1, x3: 1.5, y3: -0.2 },
+    spacing: 4,
+    speed: 0.7,
+    G: 1,
+    mass: 1,
+    softening: 0.05,
+  });
+  const i = 1;
+  const j = 2;
+  const s = (j * 8 + i) * 3;
+  const sRight = (j * 8 + (i + 3)) * 3;
+  const sDown = ((j + 3) * 8 + i) * 3;
+  almost(sweep.px[s], sweep.valueAt("x1", i, j), 1e-12, "pixel stores body 1 x");
+  almost(sweep.py[s], 0.1, 1e-6, "body 1 y stays fixed on an x1 axis");
+  almost(sweep.px[s + 1], 0.25, 1e-12, "body 2 x stays fixed");
+  almost(sweep.py[s + 1], sweep.valueAt("y2", i, j), 1e-12, "pixel stores body 2 y");
+  almost(sweep.px[s + 2], 1.5, 1e-12, "an explicit body 3 x wins over spacing");
+  almost(sweep.py[s + 2], -0.2, 1e-6, "body 3 y stays fixed");
+  assert(sweep.px[s] !== sweep.px[sRight], "a different column has a different body 1 x");
+  almost(sweep.py[s + 1], sweep.py[sRight + 1], 1e-12, "body 2 y does not follow the horizontal axis");
+  almost(sweep.px[s], sweep.px[sDown], 1e-12, "body 1 x does not follow the vertical axis");
+  assert(Math.abs(sweep.py[s + 1] - sweep.py[sDown + 1]) > 1e-3, "body 2 y follows the vertical axis");
+  almost(sweep.px[s + 1], sweep.px[sRight + 1], 1e-12, "body 2 x is shared across the row");
+  almost(sweep.px[s + 2], sweep.px[sDown + 2], 1e-12, "body 3 x is shared down the column");
+
+  const wide = new Ensemble({ n: 4, spacing: 2, speed: 0.7, G: 1, mass: 1, softening: 0.05 });
+  almost(wide.px[0], -2, 1e-12, "spacing sets body 1 x when x1 is absent");
+  almost(wide.px[1], 0, 1e-12, "spacing leaves body 2 at the origin");
+  almost(wide.py[1], 0, 1e-12, "spacing leaves body 2 y at 0");
+  almost(wide.px[2], 2, 1e-12, "spacing sets body 3 x when x3 is absent");
+  almost(wide.py[0], 0, 1e-12, "spacing leaves body 1 y at 0");
+
+  const kept = new Ensemble({
+    n: 4,
+    spacing: 2,
+    fixed: { x1: 0.4 },
+    speed: 0.7,
+    G: 1,
+    mass: 1,
+    softening: 0.05,
+  });
+  almost(kept.valueAt("x1", 0, 0), 0.4, 1e-12, "an explicit body 1 x wins over spacing");
+  almost(kept.px[0], 0.4, 1e-6, "the grid keeps that explicit body 1 x");
+  almost(kept.valueAt("x3", 0, 0), 2, 1e-12, "spacing still fills the unset body 3 x");
+  almost(kept.px[2], 2, 1e-12, "the grid stores the spacing-filled body 3 x");
+}
+
+console.log("gpu side list");
+{
+  assert(GPU_MAX_N === 16384, "gpu ceiling is 16384");
+  const above = allocationSizes(20000, 16384);
+  assert(above.join(",") === "16384,8192,4096,2048,1024,512,256", "a request above the cap starts at the cap, then the floors");
+  const six = allocationSizes(6000, 16384);
+  assert(six[0] === 6000, "6000 is tried first");
+  assert(six[1] === 4096, "the next floor under 6000 is 4096");
+  assert(!six.includes(8192), "8192 is not inserted under a 6000 request");
+  const eight = allocationSizes(8192, 8192);
+  assert(eight[0] === 8192 && !eight.includes(16384), "an 8192 cap does not try 16384");
+  const small = allocationSizes(100, 16384);
+  assert(small.length === 1 && small[0] === 100, "a side below the first floor is tried alone");
 }
 
 console.log("\n" + `${passed} passed, ${failed} failed`);

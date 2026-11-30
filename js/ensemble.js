@@ -1,10 +1,11 @@
 /**
  * Batched planar 3-body ensemble.
  *
- * Each system is three equal masses on a line, at x = −L, 0, +L.
- * Eight numbers describe the initial data: a speed and a heading for
- * each body, plus G and the Plummer softening. Two of them are the axes
- * of the fractal; the other six are one number for every system.
+ * Each system is three equal masses. Fourteen numbers describe the initial
+ * data: x and y for each body, a speed and a heading for each body, plus G
+ * and the Plummer softening. Two of them are the axes of the fractal; the
+ * other twelve are one number for every system. The default places are
+ * (−1, 0), (0, 0), and (1, 0).
  *
  * Integration is leapfrog (kick–drift–kick) with Plummer softening so
  * close encounters stay finite. All systems share one clock.
@@ -17,8 +18,27 @@ export const TWO_PI = Math.PI * 2;
 export const MIN_N = 8;
 export const MAX_N = 2048;
 
-/** Body speeds, headings, G, and softening. Indices match the GPU uniforms. */
-export const PARAM_IDS = ["v1", "v2", "v3", "a1", "a2", "a3", "G", "softening"];
+/**
+ * Body positions, speeds, headings, G, and softening.
+ * Indices match the GPU uniforms. Positions are appended so G stays 6
+ * and softening stays 7.
+ */
+export const PARAM_IDS = [
+  "v1",
+  "v2",
+  "v3",
+  "a1",
+  "a2",
+  "a3",
+  "G",
+  "softening",
+  "x1",
+  "y1",
+  "x2",
+  "y2",
+  "x3",
+  "y3",
+];
 
 export const PARAM_INDEX = {
   v1: 0,
@@ -29,6 +49,12 @@ export const PARAM_INDEX = {
   a3: 5,
   G: 6,
   softening: 7,
+  x1: 8,
+  y1: 9,
+  x2: 10,
+  y2: 11,
+  x3: 12,
+  y3: 13,
 };
 
 /**
@@ -51,6 +77,12 @@ function defaultFixed() {
     a3: 0,
     G: 1,
     softening: 0.05,
+    x1: -1,
+    y1: 0,
+    x2: 0,
+    y2: 0,
+    x3: 1,
+    y3: 0,
   };
 }
 
@@ -64,6 +96,12 @@ function defaultRange() {
     a3: { min: 0, max: TWO_PI },
     G: { min: 0.1, max: 4 },
     softening: { min: 0.005, max: 0.2 },
+    x1: { min: -2, max: 2 },
+    y1: { min: -2, max: 2 },
+    x2: { min: -2, max: 2 },
+    y2: { min: -2, max: 2 },
+    x3: { min: -2, max: 2 },
+    y3: { min: -2, max: 2 },
   };
 }
 
@@ -100,6 +138,8 @@ function knownParam(id) {
  * `{ speed }` with no per-body speeds still means v2 = v3 = speed and v1 = 0.
  * An explicit fixed.v2 or fixed.v3 is left alone. Top-level G and softening
  * fill fixed.G and fixed.softening when those keys are absent.
+ * `{ spacing }` fills a missing fixed.x1 with −spacing and a missing fixed.x3
+ * with +spacing. An explicit x wins. y and body 2's x are left alone.
  * n is not clamped here; Ensemble.setParams applies the CPU cap.
  */
 export function normalizeParams(base, incoming) {
@@ -141,6 +181,11 @@ export function normalizeParams(base, incoming) {
   if (src.G != null && !hasOwn(src.fixed, "G")) fixed.G = finite(src.G, fixed.G);
   if (src.softening != null && !hasOwn(src.fixed, "softening")) {
     fixed.softening = finite(src.softening, fixed.softening);
+  }
+  if (src.spacing != null) {
+    const spacing = finite(src.spacing, 1);
+    if (!hasOwn(src.fixed, "x1")) fixed.x1 = -spacing;
+    if (!hasOwn(src.fixed, "x3")) fixed.x3 = spacing;
   }
 
   let axisX = knownParam(src.axisX) ? src.axisX : knownParam(prev.axisX) ? prev.axisX : "a2";
@@ -429,11 +474,8 @@ export class Ensemble {
   }
 
   reset() {
-    const { n, spacing, j0, j1 } = this.params;
+    const { n, j0, j1 } = this.params;
     const { px, py, vx, vy } = this;
-    const x0 = -spacing;
-    const x1 = 0;
-    const x2 = spacing;
 
     for (let j = j0; j < j1; j++) {
       for (let i = 0; i < n; i++) {
@@ -445,12 +487,12 @@ export class Ensemble {
         const a2 = this.valueAt("a2", i, j);
         const a3 = this.valueAt("a3", i, j);
 
-        px[s] = x0;
-        py[s] = 0;
-        px[s + 1] = x1;
-        py[s + 1] = 0;
-        px[s + 2] = x2;
-        py[s + 2] = 0;
+        px[s] = this.valueAt("x1", i, j);
+        py[s] = this.valueAt("y1", i, j);
+        px[s + 1] = this.valueAt("x2", i, j);
+        py[s + 1] = this.valueAt("y2", i, j);
+        px[s + 2] = this.valueAt("x3", i, j);
+        py[s + 2] = this.valueAt("y3", i, j);
 
         vx[s] = v1 * Math.cos(a1);
         vy[s] = v1 * Math.sin(a1);

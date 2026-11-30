@@ -26,7 +26,8 @@ import {
   stepFrag,
 } from "./shaders.js";
 
-export const GPU_MAX_N = 4096;
+export const GPU_MAX_N = 16384;
+export const GPU_FLOORS = [16384, 8192, 4096, 2048, 1024, 512, 256];
 const CHUNK = 64;
 const SENTINEL = 1e19;
 
@@ -56,14 +57,7 @@ const ANGULAR = {
 };
 
 const PARAM_UNIFORMS = [
-  "uFixed0",
-  "uFixed1",
-  "uFixed2",
-  "uFixed3",
-  "uFixed4",
-  "uFixed5",
-  "uFixed6",
-  "uFixed7",
+  ...PARAM_IDS.map((_, k) => `uFixed${k}`),
   "uAxisX",
   "uAxisY",
   "uMinX",
@@ -117,6 +111,39 @@ function bindSamplers(gl, prog, pairs) {
   for (const [name, unit] of pairs) {
     if (prog.u[name]) gl.uniform1i(prog.u[name], unit);
   }
+}
+
+/**
+ * Sides to try, largest first. The request is clamped to [MIN_N, limit],
+ * then each floor below that request is appended. A floor above the
+ * request is not inserted, so 6,000 tries 4,096 next rather than 8,192.
+ */
+export function allocationSizes(requested, limit) {
+  let cap = limit | 0;
+  if (!(cap >= MIN_N)) cap = GPU_MAX_N;
+  if (cap > GPU_MAX_N) cap = GPU_MAX_N;
+  let n = requested | 0;
+  if (n < MIN_N) n = MIN_N;
+  if (n > cap) n = cap;
+  const sizes = [n];
+  for (const floor of GPU_FLOORS) {
+    if (floor < n && floor <= cap && sizes.indexOf(floor) === -1) sizes.push(floor);
+  }
+  return sizes;
+}
+
+/** Largest side this context can address. Memory may still force a smaller one. */
+export function gpuSideLimit(gl) {
+  if (!gl) return GPU_MAX_N;
+  const tex = gl.getParameter(gl.MAX_TEXTURE_SIZE) | 0;
+  const rb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) | 0;
+  const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+  const view = vp && vp.length ? vp[0] | 0 : 0;
+  let cap = GPU_MAX_N;
+  for (const edge of [tex, rb, view]) {
+    if (edge >= MIN_N && edge < cap) cap = edge;
+  }
+  return cap;
 }
 
 function failingEnsemble(error) {
@@ -249,7 +276,7 @@ export class GpuEnsemble {
     this.gl = gl;
     this.canvas = canvas;
     this.paintsOnGpu = true;
-    this.maxN = GPU_MAX_N;
+    this.maxN = gpuSideLimit(gl);
     this.time = 0;
     this.count = 0;
     this.params = null;
@@ -288,7 +315,7 @@ export class GpuEnsemble {
     gl.bindVertexArray(this._vao);
 
     this._prog = {
-      reset: link(gl, resetFrag, "reset", ["uN", "uSpacing", ...PARAM_UNIFORMS]),
+      reset: link(gl, resetFrag, "reset", ["uN", ...PARAM_UNIFORMS]),
       step: link(gl, stepFrag, "step", [
         "uN", "uDt", "uSubsteps", "uMass", "uB0", "uB1", "uB2", "uLeft",
         "uAdaptive", "uContinue", "uForceFinish", ...PARAM_UNIFORMS,
@@ -625,44 +652,73 @@ export class GpuEnsemble {
     this.onPaint({ min: range.min, max: range.max, kind });
   }
 
-  _allocate(requested) {
+  _gridReady(n) {
     const gl = this.gl;
-    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) | 0;
-    let n = requested | 0;
-    if (n < MIN_N) n = MIN_N;
-    if (n > GPU_MAX_N) n = GPU_MAX_N;
-    if (n > maxTex) n = maxTex;
-    const tries = [n];
-    for (const floor of [4096, 2048, 1024, 512, 256]) {
-      if (floor < tries[0] && floor <= maxTex && tries.indexOf(floor) === -1) tries.push(floor);
-    }
-    for (const size of tries) {
+    return !!(
+      this._bodyTex
+      && this._metricTex
+      && this._reduceTex
+      && this._leftTex
+      && this.canvas.width === n
+      && this.canvas.height === n
+      && gl.drawingBufferWidth === n
+      && gl.drawingBufferHeight === n
+    );
+  }
+
+  _allocate(requested) {
+    const sizes = allocationSizes(requested, gpuSideLimit(this.gl));
+    if (this._gridReady(sizes[0])) return sizes[0];
+    // Drop the old grid first. Holding both copies peaks near twice the
+    // texture memory, which is enough to fail an 8,192 reset on its own.
+    this._freeGrid();
+    for (const size of sizes) {
+      if (this.gl.isContextLost()) return 0;
       if (this._tryAllocate(size)) return size;
     }
     return 0;
   }
 
+  _discardAlloc(bodies, metric, reduce, left) {
+    const gl = this.gl;
+    this._deleteList(bodies);
+    if (metric) gl.deleteTexture(metric);
+    this._deleteList(reduce);
+    this._deleteList(left);
+  }
+
+  _canvasSized(n) {
+    const gl = this.gl;
+    try {
+      if (this.canvas.width !== n || this.canvas.height !== n) {
+        this.canvas.width = n;
+        this.canvas.height = n;
+      }
+    } catch (error) {
+      return false;
+    }
+    return !gl.isContextLost()
+      && gl.drawingBufferWidth === n
+      && gl.drawingBufferHeight === n;
+  }
+
   _tryAllocate(n) {
     const gl = this.gl;
+    if (gl.isContextLost()) return false;
     for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++) {}
-    if (this.canvas.width !== n || this.canvas.height !== n) {
-      this.canvas.width = n;
-      this.canvas.height = n;
-    }
-    if (gl.drawingBufferWidth !== n || gl.drawingBufferHeight !== n) return false;
 
     const bodies = [];
     for (let i = 0; i < 6; i++) {
       const tex = this._allocTex(gl.RGBA32F, gl.RGBA, n, n);
       if (!tex) {
-        this._deleteList(bodies);
+        this._discardAlloc(bodies);
         return false;
       }
       bodies.push(tex);
     }
     const metric = this._allocTex(gl.R32F, gl.RED, n, n);
     if (!metric) {
-      this._deleteList(bodies);
+      this._discardAlloc(bodies);
       return false;
     }
     const side = Math.max(1, Math.ceil(n / 4));
@@ -670,9 +726,7 @@ export class GpuEnsemble {
     for (let i = 0; i < 2; i++) {
       const tex = this._allocTex(gl.RGBA32F, gl.RGBA, side, side);
       if (!tex) {
-        this._deleteList(bodies);
-        gl.deleteTexture(metric);
-        this._deleteList(reduce);
+        this._discardAlloc(bodies, metric, reduce);
         return false;
       }
       reduce.push(tex);
@@ -681,19 +735,17 @@ export class GpuEnsemble {
     for (let i = 0; i < 2; i++) {
       const tex = this._allocTex(gl.R32F, gl.RED, n, n);
       if (!tex) {
-        this._deleteList(bodies);
-        gl.deleteTexture(metric);
-        this._deleteList(reduce);
-        this._deleteList(left);
+        this._discardAlloc(bodies, metric, reduce, left);
         return false;
       }
       left.push(tex);
     }
     if (!this._framebuffersOk(bodies, metric, reduce, left)) {
-      this._deleteList(bodies);
-      gl.deleteTexture(metric);
-      this._deleteList(reduce);
-      this._deleteList(left);
+      this._discardAlloc(bodies, metric, reduce, left);
+      return false;
+    }
+    if (!this._canvasSized(n) || !this._framebuffersOk(bodies, metric, reduce, left)) {
+      this._discardAlloc(bodies, metric, reduce, left);
       return false;
     }
     this._freeGrid();
@@ -808,7 +860,6 @@ export class GpuEnsemble {
     const prog = this._prog.reset;
     gl.useProgram(prog.program);
     gl.uniform1f(prog.u.uN, n);
-    gl.uniform1f(prog.u.uSpacing, this.params.spacing);
     this._uploadParams(prog);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

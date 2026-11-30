@@ -30,6 +30,12 @@ uniform float uFixed4;
 uniform float uFixed5;
 uniform float uFixed6;
 uniform float uFixed7;
+uniform float uFixed8;
+uniform float uFixed9;
+uniform float uFixed10;
+uniform float uFixed11;
+uniform float uFixed12;
+uniform float uFixed13;
 uniform int uAxisX;
 uniform int uAxisY;
 uniform float uMinX;
@@ -37,6 +43,7 @@ uniform float uMaxX;
 uniform float uMinY;
 uniform float uMaxY;
 
+// Indices match PARAM_INDEX. 6 is G, 7 is softening, 8–13 are x1, y1, x2, y2, x3, y3.
 float fixedAt(int id) {
   if (id == 0) return uFixed0;
   if (id == 1) return uFixed1;
@@ -45,7 +52,14 @@ float fixedAt(int id) {
   if (id == 4) return uFixed4;
   if (id == 5) return uFixed5;
   if (id == 6) return uFixed6;
-  return uFixed7;
+  if (id == 7) return uFixed7;
+  if (id == 8) return uFixed8;
+  if (id == 9) return uFixed9;
+  if (id == 10) return uFixed10;
+  if (id == 11) return uFixed11;
+  if (id == 12) return uFixed12;
+  if (id == 13) return uFixed13;
+  return 0.0;
 }
 
 // Pixel center. gl_FragCoord.y grows upward, so the top of the image is the high value.
@@ -57,7 +71,6 @@ float param(int id) {
 `;
 
 export const resetFrag = `${prelude}
-uniform float uSpacing;
 layout(location = 0) out vec4 out0;
 layout(location = 1) out vec4 out1;
 layout(location = 2) out vec4 out2;
@@ -69,9 +82,9 @@ void main() {
   float a1 = param(3);
   float a2 = param(4);
   float a3 = param(5);
-  out0 = vec4(-uSpacing, 0.0, v1 * cos(a1), v1 * sin(a1));
-  out1 = vec4(0.0, 0.0, v2 * cos(a2), v2 * sin(a2));
-  out2 = vec4(uSpacing, 0.0, v3 * cos(a3), v3 * sin(a3));
+  out0 = vec4(param(8), param(9), v1 * cos(a1), v1 * sin(a1));
+  out1 = vec4(param(10), param(11), v2 * cos(a2), v2 * sin(a2));
+  out2 = vec4(param(12), param(13), v3 * cos(a3), v3 * sin(a3));
 }
 `;
 
